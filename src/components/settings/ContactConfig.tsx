@@ -1,0 +1,555 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { supabase } from '@/lib/supabase';
+import Button from '../common/Button';
+import Card from '../common/Card';
+import Alert, { AlertType } from '../common/Alert';
+
+interface ContactSettings {
+  // Business information
+  club_name: string;
+  club_address: string;
+  club_phone: string;
+  club_email: string;
+  // Payment accounts
+  yape_number: string;
+  yape_qr_url: string;
+  plin_number: string;
+  bank_name: string;
+  bank_account_number: string;
+  bank_cci: string;
+  // Social media
+  facebook_url: string;
+  instagram_url: string;
+  whatsapp_number: string;
+  // Operating hours
+  operating_hours_weekday: string;
+  operating_hours_saturday: string;
+  operating_hours_sunday: string;
+}
+
+interface ContactConfigProps {
+  onPreviewUpdate?: (settings: ContactSettings) => void;
+}
+
+const defaultSettings: ContactSettings = {
+  club_name: '',
+  club_address: '',
+  club_phone: '',
+  club_email: '',
+  yape_number: '',
+  yape_qr_url: '',
+  plin_number: '',
+  bank_name: '',
+  bank_account_number: '',
+  bank_cci: '',
+  facebook_url: '',
+  instagram_url: '',
+  whatsapp_number: '',
+  operating_hours_weekday: '07:00 - 22:00',
+  operating_hours_saturday: '08:00 - 20:00',
+  operating_hours_sunday: '08:00 - 18:00',
+};
+
+const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
+  const [settings, setSettings] = useState<ContactSettings>(defaultSettings);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState<string | null>(null);
+  const [alert, setAlert] = useState<{ type: AlertType; message: string } | null>(null);
+  const [activeSection, setActiveSection] = useState<string>('business');
+  const [previewMode, setPreviewMode] = useState(false);
+
+  const settingsKeys = Object.keys(defaultSettings) as (keyof ContactSettings)[];
+
+  const loadSettings = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.from('settings').select('key, value');
+      if (error) throw error;
+
+      const loadedSettings = { ...defaultSettings };
+      (data as { key: string; value: string | null }[] | null)?.forEach((item) => {
+        if (item.key in loadedSettings) {
+          loadedSettings[item.key as keyof ContactSettings] = item.value ?? '';
+        }
+      });
+
+      setSettings(loadedSettings);
+      onPreviewUpdate?.(loadedSettings);
+    } catch (err) {
+      console.error('Error loading settings:', err);
+      setAlert({ type: 'error', message: 'Error al cargar la configuración' });
+    } finally {
+      setLoading(false);
+    }
+  }, [onPreviewUpdate]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const handleChange = (field: keyof ContactSettings, value: string) => {
+    setSettings((prev) => ({ ...prev, [field]: value }));
+    if (previewMode) {
+      onPreviewUpdate?.({ ...settings, [field]: value });
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setAlert(null);
+    try {
+      const operations = settingsKeys.map((key) => ({
+        key,
+        value: settings[key] || null,
+      }));
+
+      const { error } = await supabase.from('settings').upsert(operations);
+      if (error) throw error;
+
+      setAlert({ type: 'success', message: 'Configuración guardada correctamente' });
+    } catch (err) {
+      console.error('Error saving settings:', err);
+      setAlert({ type: 'error', message: 'Error al guardar la configuración' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFileUpload = async (file: File, field: 'yape_qr_url') => {
+    setUploading(field);
+    try {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${field}_${Date.now()}.${fileExt}`;
+      const filePath = `payment-qrcodes/${fileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('public')
+        .upload(filePath, file, { upsert: true });
+
+      if (uploadError) throw uploadError;
+
+      const { data } = supabase.storage.from('public').getPublicUrl(filePath);
+      handleChange(field, data.publicUrl);
+      setAlert({ type: 'success', message: 'Imagen subida correctamente' });
+    } catch (err) {
+      console.error('Error uploading file:', err);
+      setAlert({ type: 'error', message: 'Error al subir la imagen' });
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  const sections = [
+    { id: 'business', label: 'Información del Club', icon: '🏢' },
+    { id: 'payment', label: 'Cuentas de Pago', icon: '💳' },
+    { id: 'social', label: 'Redes Sociales', icon: '📱' },
+    { id: 'hours', label: 'Horario de Atención', icon: '🕐' },
+  ];
+
+  const renderBusinessSection = () => (
+    <div className="grid gap-4">
+      <div>
+        <label className="label">Nombre del Club</label>
+        <input
+          type="text"
+          className="input"
+          value={settings.club_name}
+          onChange={(e) => handleChange('club_name', e.target.value)}
+          placeholder="Club de Tenis Ejemplo"
+        />
+      </div>
+      <div>
+        <label className="label">Dirección</label>
+        <input
+          type="text"
+          className="input"
+          value={settings.club_address}
+          onChange={(e) => handleChange('club_address', e.target.value)}
+          placeholder="Av. Ejemplo 123, Lima"
+        />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label className="label">Teléfono</label>
+          <input
+            type="tel"
+            className="input"
+            value={settings.club_phone}
+            onChange={(e) => handleChange('club_phone', e.target.value)}
+            placeholder="+51 999 999 999"
+          />
+        </div>
+        <div>
+          <label className="label">Correo Electrónico</label>
+          <input
+            type="email"
+            className="input"
+            value={settings.club_email}
+            onChange={(e) => handleChange('club_email', e.target.value)}
+            placeholder="info@clubtenis.com"
+          />
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderPaymentSection = () => (
+    <div className="space-y-6">
+      {/* Yape */}
+      <div className="p-4 bg-gray-50 rounded-lg">
+        <h4 className="font-medium mb-3 flex items-center gap-2">
+          <span>💰</span> Yape
+        </h4>
+        <div className="grid gap-3">
+          <div>
+            <label className="label">Número de Yape</label>
+            <input
+              type="text"
+              className="input"
+              value={settings.yape_number}
+              onChange={(e) => handleChange('yape_number', e.target.value)}
+              placeholder="999 999 999"
+            />
+          </div>
+          <div>
+            <label className="label">Código QR</label>
+            <div className="flex items-start gap-4">
+              {settings.yape_qr_url ? (
+                <div className="relative">
+                  <img
+                    src={settings.yape_qr_url}
+                    alt="QR Yape"
+                    className="w-32 h-32 object-cover rounded-lg border"
+                  />
+                  <button
+                    type="button"
+                    className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-sm"
+                    onClick={() => handleChange('yape_qr_url', '')}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : null}
+              <div className="flex-1">
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  id="yape-qr-upload"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleFileUpload(file, 'yape_qr_url');
+                  }}
+                  disabled={uploading !== null}
+                />
+                <label
+                  htmlFor="yape-qr-upload"
+                  className={`btn btn-outline btn-sm inline-flex items-center gap-2 ${
+                    uploading === 'yape_qr_url' ? 'opacity-50' : ''
+                  }`}
+                >
+                  {uploading === 'yape_qr_url' ? 'Subiendo...' : 'Subir QR'}
+                </label>
+                <p className="text-sm text-gray-500 mt-1">
+                  Formatos: JPG, PNG. Tamaño máximo: 2MB
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Plin */}
+      <div className="p-4 bg-gray-50 rounded-lg">
+        <h4 className="font-medium mb-3 flex items-center gap-2">
+          <span>📲</span> Plin
+        </h4>
+        <div>
+          <label className="label">Número de Plin</label>
+          <input
+            type="text"
+            className="input"
+            value={settings.plin_number}
+            onChange={(e) => handleChange('plin_number', e.target.value)}
+            placeholder="999 999 999"
+          />
+        </div>
+      </div>
+
+      {/* Bank Transfer */}
+      <div className="p-4 bg-gray-50 rounded-lg">
+        <h4 className="font-medium mb-3 flex items-center gap-2">
+          <span>🏦</span> Transferencia Bancaria
+        </h4>
+        <div className="grid gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="label">Banco</label>
+              <input
+                type="text"
+                className="input"
+                value={settings.bank_name}
+                onChange={(e) => handleChange('bank_name', e.target.value)}
+                placeholder="Banco de la Nación"
+              />
+            </div>
+            <div>
+              <label className="label">Número de Cuenta</label>
+              <input
+                type="text"
+                className="input"
+                value={settings.bank_account_number}
+                onChange={(e) => handleChange('bank_account_number', e.target.value)}
+                placeholder="123-4567890-1"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label">CCI (Código de Cuenta Interbancaria)</label>
+            <input
+              type="text"
+              className="input"
+              value={settings.bank_cci}
+              onChange={(e) => handleChange('bank_cci', e.target.value)}
+              placeholder="002-123-001234567890-12"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderSocialSection = () => (
+    <div className="grid gap-4">
+      <div>
+        <label className="label">WhatsApp</label>
+        <div className="flex items-center gap-2">
+          <span className="text-gray-500 text-lg">💬</span>
+          <input
+            type="text"
+            className="input"
+            value={settings.whatsapp_number}
+            onChange={(e) => handleChange('whatsapp_number', e.target.value)}
+            placeholder="+51 999 999 999"
+          />
+        </div>
+        <p className="text-xs text-gray-500 mt-1">
+          Formato internacional con código de país
+        </p>
+      </div>
+      <div>
+        <label className="label">Facebook</label>
+        <div className="flex items-center gap-2">
+          <span className="text-gray-500 text-lg">📘</span>
+          <input
+            type="url"
+            className="input"
+            value={settings.facebook_url}
+            onChange={(e) => handleChange('facebook_url', e.target.value)}
+            placeholder="https://facebook.com/tuclub"
+          />
+        </div>
+      </div>
+      <div>
+        <label className="label">Instagram</label>
+        <div className="flex items-center gap-2">
+          <span className="text-gray-500 text-lg">📷</span>
+          <input
+            type="url"
+            className="input"
+            value={settings.instagram_url}
+            onChange={(e) => handleChange('instagram_url', e.target.value)}
+            placeholder="https://instagram.com/tuclub"
+          />
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderHoursSection = () => (
+    <div className="grid gap-4">
+      <div>
+        <label className="label">Lunes a Viernes</label>
+        <input
+          type="text"
+          className="input"
+          value={settings.operating_hours_weekday}
+          onChange={(e) => handleChange('operating_hours_weekday', e.target.value)}
+          placeholder="07:00 - 22:00"
+        />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label className="label">Sábado</label>
+          <input
+            type="text"
+            className="input"
+            value={settings.operating_hours_saturday}
+            onChange={(e) => handleChange('operating_hours_saturday', e.target.value)}
+            placeholder="08:00 - 20:00"
+          />
+        </div>
+        <div>
+          <label className="label">Domingo</label>
+          <input
+            type="text"
+            className="input"
+            value={settings.operating_hours_sunday}
+            onChange={(e) => handleChange('operating_hours_sunday', e.target.value)}
+            placeholder="08:00 - 18:00"
+          />
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderPreview = () => (
+    <div className="bg-white rounded-lg p-6 border">
+      <h4 className="font-medium mb-4 text-gray-600">Vista Previa en Página Principal</h4>
+      <div className="space-y-4">
+        {settings.club_name && (
+          <div className="text-center border-b pb-4">
+            <h3 className="text-xl font-bold text-green-700">{settings.club_name}</h3>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-4 text-sm">
+          {settings.club_address && (
+            <div>
+              <span className="font-medium text-gray-600">📍 Dirección:</span>
+              <p>{settings.club_address}</p>
+            </div>
+          )}
+          {settings.club_phone && (
+            <div>
+              <span className="font-medium text-gray-600">📞 Teléfono:</span>
+              <p>{settings.club_phone}</p>
+            </div>
+          )}
+          {settings.club_email && (
+            <div>
+              <span className="font-medium text-gray-600">✉️ Email:</span>
+              <p>{settings.club_email}</p>
+            </div>
+          )}
+        </div>
+        <div className="border-t pt-4">
+          <h5 className="font-medium mb-2">Horario de Atención</h5>
+          <div className="text-sm space-y-1">
+            <p>Lunes - Viernes: {settings.operating_hours_weekday}</p>
+            <p>Sábado: {settings.operating_hours_saturday}</p>
+            <p>Domingo: {settings.operating_hours_sunday}</p>
+          </div>
+        </div>
+        <div className="border-t pt-4">
+          <h5 className="font-medium mb-2">Pago con Yape</h5>
+          {settings.yape_number ? (
+            <p className="text-sm">Yape: {settings.yape_number}</p>
+          ) : null}
+          {settings.yape_qr_url && (
+            <img
+              src={settings.yape_qr_url}
+              alt="QR Yape"
+              className="w-24 h-24 mt-2 rounded-lg border"
+            />
+          )}
+        </div>
+        {settings.whatsapp_number && (
+          <div className="border-t pt-4">
+            <a
+              href={`https://wa.me/${settings.whatsapp_number.replace(/\D/g, '')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 text-green-600 hover:text-green-700"
+            >
+              <span>💬</span> Contactar por WhatsApp
+            </a>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <div className="animate-spin h-8 w-8 border-4 border-green-600 border-t-transparent rounded-full" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {alert && (
+        <Alert
+          type={alert.type}
+          dismissible
+          onDismiss={() => setAlert(null)}
+        >
+          {alert.message}
+        </Alert>
+      )}
+
+      <div className="flex items-center justify-between">
+        <h3 className="text-lg font-semibold">Configuración de Contacto</h3>
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            className="toggle toggle-primary"
+            checked={previewMode}
+            onChange={(e) => setPreviewMode(e.target.checked)}
+          />
+          <span className="text-sm text-gray-600">Vista previa</span>
+        </label>
+      </div>
+
+      <div className="flex flex-col lg:flex-row gap-6">
+        {/* Form Section */}
+        <div className="flex-1 space-y-4">
+          {/* Section Tabs */}
+          <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
+            {sections.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1 ${
+                  activeSection === section.id
+                    ? 'bg-green-100 text-green-700'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+                onClick={() => setActiveSection(section.id)}
+              >
+                <span>{section.icon}</span>
+                <span className="hidden sm:inline">{section.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Section Content */}
+          <div className="card bg-white">
+            {activeSection === 'business' && renderBusinessSection()}
+            {activeSection === 'payment' && renderPaymentSection()}
+            {activeSection === 'social' && renderSocialSection()}
+            {activeSection === 'hours' && renderHoursSection()}
+          </div>
+
+          {/* Save Button */}
+          <div className="flex justify-end">
+            <Button onClick={handleSave} isLoading={saving}>
+              Guardar Cambios
+            </Button>
+          </div>
+        </div>
+
+        {/* Preview Section */}
+        {previewMode && (
+          <div className="lg:w-80 shrink-0">
+            {renderPreview()}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default ContactConfig;

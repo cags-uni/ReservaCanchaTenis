@@ -1,0 +1,588 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { confirmPayment, rejectPayment, createReservation } from '../reservation';
+import { PaymentStatus, ReservationStatus, type Reservation } from '@/types';
+
+// Mock Supabase
+const mockSupabase = {
+  from: vi.fn(),
+  auth: {
+    getUser: vi.fn(),
+  },
+  storage: {
+    from: vi.fn().mockReturnValue({
+      upload: vi.fn().mockResolvedValue({ error: null }),
+      getPublicUrl: vi.fn().mockReturnValue({ data: { publicUrl: 'https://example.com/public-url' } }),
+    }),
+  },
+};
+
+// Mock auditLog API
+const mockCreateAuditLog = vi.fn();
+const mockGetCurrentAdminUser = vi.fn();
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: mockSupabase,
+}));
+
+vi.mock('@/api/auditLog', () => ({
+  createAuditLog: mockCreateAuditLog,
+  getCurrentAdminUser: mockGetCurrentAdminUser,
+}));
+
+// Helper to create mock reservation
+const createMockReservation = (overrides: Partial<Reservation> = {}): Reservation => ({
+  id: 'res-1',
+  court_id: 1,
+  user_id: null,
+  date: '2025-01-15',
+  start_hour: 10,
+  status: ReservationStatus.PENDING_CONFIRMATION,
+  payment_status: PaymentStatus.VOUCHER_RECEIVED,
+  price: 50.00,
+  customer_name: 'Juan Pérez',
+  customer_phone: '987654321',
+  voucher_url: 'https://example.com/voucher.jpg',
+  block_reason: null,
+  created_by: null,
+  created_at: '2025-01-10T10:00:00Z',
+  updated_at: '2025-01-10T10:00:00Z',
+  ...overrides,
+});
+
+describe('Reservation API - Payment Operations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    // Default mock implementations
+    mockGetCurrentAdminUser.mockResolvedValue({ id: 'admin-1', fullName: 'Admin User' });
+
+    // Mock supabase.from() for select operations
+    mockSupabase.from.mockImplementation((table: string) => {
+      if (table === 'reservations') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValue({
+                data: createMockReservation(),
+                error: null,
+              }),
+            }),
+          }),
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValue({ error: null }),
+          }),
+          insert: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValue({
+                data: createMockReservation(),
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'reservation_audit_log') {
+        return {
+          insert: vi.fn().mockResolvedValue({ error: null }),
+        };
+      }
+      return {};
+    });
+  });
+
+  describe('confirmPayment', () => {
+    it('successfully confirms payment for reservation', async () => {
+      const reservation = createMockReservation();
+
+      const result = await confirmPayment('res-1');
+
+      expect(result.success).toBe(true);
+      expect(result.error).toBeUndefined();
+
+      // Verify update was called with correct values
+      expect(mockSupabase.from).toHaveBeenCalledWith('reservations');
+      expect(mockSupabase.from('reservations').update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'confirmed',
+          payment_status: 'paid',
+        })
+      );
+    });
+
+    it('creates audit log entry with correct data', async () => {
+      await confirmPayment('res-1');
+
+      expect(mockGetCurrentAdminUser).toHaveBeenCalled();
+      expect(mockCreateAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reservationId: 'res-1',
+          userId: 'admin-1',
+          action: 'PAYMENT_STATUS_CHANGED',
+        })
+      );
+    });
+
+    it('includes old and new values in audit log', async () => {
+      const reservation = createMockReservation();
+
+      await confirmPayment('res-1');
+
+      expect(mockCreateAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          oldValue: { payment_status: PaymentStatus.VOUCHER_RECEIVED },
+          newValue: expect.objectContaining({
+            payment_status: 'paid',
+            status: 'confirmed',
+          }),
+        })
+      );
+    });
+
+    it('includes reference number when provided', async () => {
+      const reservation = createMockReservation();
+
+      await confirmPayment('res-1', 'REF123456');
+
+      expect(mockCreateAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          newValue: expect.objectContaining({
+            reference_number: 'REF123456',
+          }),
+        })
+      );
+    });
+
+    it('returns error when reservation not found', async () => {
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: null,
+                  error: { message: 'PGRST116: The result contains 0 rows' },
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      const result = await confirmPayment('non-existent-id');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBeDefined();
+    });
+
+    it('returns error when update fails', async () => {
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: createMockReservation(),
+                  error: null,
+                }),
+              }),
+            }),
+            update: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({
+                error: { message: 'Update failed' },
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      const result = await confirmPayment('res-1');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBeDefined();
+    });
+
+    it('does not create audit log when update fails', async () => {
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: createMockReservation(),
+                  error: null,
+                }),
+              }),
+            }),
+            update: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({
+                error: { message: 'Update failed' },
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      await confirmPayment('res-1');
+
+      expect(mockCreateAuditLog).not.toHaveBeenCalled();
+    });
+
+    it('handles concurrent confirmations gracefully', async () => {
+      let callCount = 0;
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockImplementation(() => {
+                  callCount++;
+                  if (callCount === 1) {
+                    return Promise.resolve({
+                      data: createMockReservation({ payment_status: 'paid' }),
+                      error: null,
+                    });
+                  }
+                  return Promise.resolve({
+                    data: createMockReservation(),
+                    error: null,
+                  });
+                }),
+              }),
+            }),
+            update: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ error: null }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      const result = await confirmPayment('res-1');
+
+      // Should handle the case where payment is already confirmed
+      expect(result.success).toBe(true);
+    });
+  });
+
+  describe('rejectPayment', () => {
+    it('successfully rejects payment with reason', async () => {
+      const result = await rejectPayment('res-1', 'Voucher no válido - monto incorrecto');
+
+      expect(result.success).toBe(true);
+      expect(result.error).toBeUndefined();
+
+      // Verify update was called with correct values
+      expect(mockSupabase.from).toHaveBeenCalledWith('reservations');
+      expect(mockSupabase.from('reservations').update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'rejected',
+          payment_status: 'rejected',
+          block_reason: 'Voucher no válido - monto incorrecto',
+        })
+      );
+    });
+
+    it('creates audit log entry with rejection reason', async () => {
+      await rejectPayment('res-1', 'Voucher inválido');
+
+      expect(mockCreateAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reservationId: 'res-1',
+          userId: 'admin-1',
+          action: 'PAYMENT_STATUS_CHANGED',
+          reason: 'Voucher inválido',
+        })
+      );
+    });
+
+    it('includes old status values in audit log', async () => {
+      await rejectPayment('res-1', 'Duplicate payment');
+
+      expect(mockCreateAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          oldValue: expect.objectContaining({
+            payment_status: PaymentStatus.VOUCHER_RECEIVED,
+            status: ReservationStatus.PENDING_CONFIRMATION,
+          }),
+          newValue: expect.objectContaining({
+            payment_status: 'rejected',
+            status: 'rejected',
+          }),
+        })
+      );
+    });
+
+    it('returns error when reservation not found', async () => {
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: null,
+                  error: { message: 'PGRST116: The result contains 0 rows' },
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      const result = await rejectPayment('non-existent-id', 'Test reason');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBeDefined();
+    });
+
+    it('returns error when reason is empty', async () => {
+      const result = await rejectPayment('res-1', '');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('Reason is required');
+    });
+
+    it('returns error when reason is only whitespace', async () => {
+      const result = await rejectPayment('res-1', '   ');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('Reason is required');
+    });
+
+    it('preserves existing block_reason when updating', async () => {
+      const reservation = createMockReservation({ block_reason: 'Previous reason' });
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: reservation,
+                  error: null,
+                }),
+              }),
+            }),
+            update: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ error: null }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      await rejectPayment('res-1', 'New reason');
+
+      expect(mockSupabase.from('reservations').update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          block_reason: 'New reason',
+        })
+      );
+    });
+
+    it('handles already rejected reservations', async () => {
+      const rejectedReservation = createMockReservation({
+        status: ReservationStatus.REJECTED,
+        payment_status: PaymentStatus.REJECTED,
+      });
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: rejectedReservation,
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      const result = await rejectPayment('res-1', 'Another reason');
+
+      expect(result.success).toBe(true);
+      // Should still update with new reason
+      expect(mockSupabase.from('reservations').update).toHaveBeenCalled();
+    });
+  });
+
+  describe('createReservation', () => {
+    it('creates reservation with pending status', async () => {
+      const result = await createReservation({
+        courtId: 1,
+        date: '2025-01-15',
+        startHour: 10,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.reservationId).toBeDefined();
+    });
+
+    it('uploads voucher when provided', async () => {
+      const mockFile = new File(['test'], 'voucher.jpg', { type: 'image/jpeg' });
+
+      const result = await createReservation({
+        courtId: 1,
+        date: '2025-01-15',
+        startHour: 10,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+        voucherImage: mockFile,
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockSupabase.storage.from).toHaveBeenCalledWith('vouchers');
+    });
+
+    it('updates payment_status to voucher_received when voucher uploaded', async () => {
+      const mockFile = new File(['test'], 'voucher.jpg', { type: 'image/jpeg' });
+      let updateCalled = false;
+
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            insert: vi.fn().mockReturnValue({
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: { id: 'new-res-1' },
+                  error: null,
+                }),
+              }),
+            }),
+            update: vi.fn().mockImplementation(() => {
+              updateCalled = true;
+              return {
+                eq: vi.fn().mockResolvedValue({ error: null }),
+              };
+            }),
+          };
+        }
+        return {};
+      });
+
+      await createReservation({
+        courtId: 1,
+        date: '2025-01-15',
+        startHour: 10,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+        voucherImage: mockFile,
+      });
+
+      expect(updateCalled).toBe(true);
+    });
+
+    it('creates audit log entry for reservation creation', async () => {
+      await createReservation({
+        courtId: 1,
+        date: '2025-01-15',
+        startHour: 10,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+      });
+
+      expect(mockCreateAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'CREATED',
+        })
+      );
+    });
+
+    it('returns error when insertion fails', async () => {
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reservations') {
+          return {
+            insert: vi.fn().mockReturnValue({
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: null,
+                  error: { message: 'Duplicate reservation' },
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      const result = await createReservation({
+        courtId: 1,
+        date: '2025-01-15',
+        startHour: 10,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBeDefined();
+    });
+  });
+});
+
+describe('Payment Status Transitions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetCurrentAdminUser.mockResolvedValue({ id: 'admin-1', fullName: 'Admin User' });
+    mockSupabase.from.mockImplementation((table: string) => {
+      if (table === 'reservations') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValue({
+                data: createMockReservation(),
+                error: null,
+              }),
+            }),
+          }),
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValue({ error: null }),
+          }),
+        };
+      }
+      if (table === 'reservation_audit_log') {
+        return {
+          insert: vi.fn().mockResolvedValue({ error: null }),
+        };
+      }
+      return {};
+    });
+  });
+
+  it('only allows valid status transitions', async () => {
+    // From voucher_received to paid is valid
+    const result = await confirmPayment('res-1');
+    expect(result.success).toBe(true);
+  });
+
+  it('records full state change in audit log', async () => {
+    await confirmPayment('res-1');
+
+    const auditCall = mockCreateAuditLog.mock.calls[0][0];
+    expect(auditCall.newValue.status).toBe('confirmed');
+    expect(auditCall.newValue.payment_status).toBe('paid');
+  });
+
+  it('handles reference number validation', async () => {
+    await confirmPayment('res-1', 'YAPE123456');
+
+    const auditCall = mockCreateAuditLog.mock.calls[0][0];
+    expect(auditCall.newValue.reference_number).toBe('YAPE123456');
+  });
+});

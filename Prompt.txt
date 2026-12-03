@@ -1,0 +1,67 @@
+Desarrolla una aplicación web progresiva (PWA) para gestionar las reservas de canchas de tenis del Club Leoncio Prado Tenis.
+Frontend: Vite + React + TypeScript
+Estilos: Tailwind CSS
+PWA: manifiesto instalable y service worker con Serwist, con caché apropiada para que la aplicación cargue de forma confiable.
+Backend: Supabase para PostgreSQL, autenticación y almacenamiento de comprobantes.
+Diseña una interfaz adaptable a móviles y computadoras 100% responsivo, priorizando la vista de smartphone de 6 pulgadas. 
+Usa español en toda la aplicación y la zona horaria America/Lima.
+
+La aplicación debe funcionar como un calendario donde uno puede realizar reservas.
+Hay dos canchas, identificadas como Cancha 1 y Cancha 2. El horario de atención es todos los días de 7:00 a. m. a 10:00 p. m. 
+Las reservas son por bloques de una hora; la última reserva del día comienza a las 9:00 p. m. y termina a las 10:00 p. m.
+
+El calendario debe mostrar disponibilidad por fecha y cancha. Cada bloque debe mostrar claramente si está disponible, 
+pendiente de confirmación, confirmado o bloqueado y para los administradores adicionalmente pendiente de pago o pagado. 
+Impide que una cancha tenga reservas superpuestas y vuelve a comprobar la disponibilidad antes de registrar o confirmar una reserva.
+
+La vista de clientes debe ser el calendario con las fechas, canchas y horarios disponibles.
+El cliente selecciona una cancha y no hay límite de horas a reservar.
+Una vez que el cliente graba la reserva, se envía una solicitud de reserva al administrador, 
+y el estado de esos horarios quedará pendiente de confirmación por el administrador.
+
+En la solicitud de reserva el cliente debe incluir su nombre y numero de whastapp.
+Debe poder ver el precio, el estado de la reserva y las instrucciones de pago.
+Una vez que el administrador aprueba la reserva, el cliente debe enviar el voucher de pago 
+y marcar que lo enviaron por WhatsApp.
+
+El cliente puede consultar sus reservas anteriores y futuras, así como los pagos realizados.
+En la pantalla de pago, se debe indicar que el cliente debe pagar por Yape o Plin al número configurado por los administradores y enviar el voucher por WhatsApp al número indicado. 
+Los números y nombres de los administradores deben ser configurables desde el panel de administración; no uses números ficticios como si fueran reales.
+
+El administrador puede realizar las siguientes acciones:
+
+Ver el calendario de ambas canchas con reservas y su estado de pago.
+Ver solicitudes pendientes con los datos del cliente, fecha, hora, cancha y precio.
+Confirmar o rechazar solicitudes de reserva. Una confirmación debe volver a validar que el horario siga disponible. 
+Una vez confirmada la reserva la aplicación le debe enviar un mensaje de whatsapp al cliente para que envíe su voucher de pago.
+Asignar una reserva directamente a un cliente desde el calendario.
+Bloquear y desbloquear horarios por mantenimiento, eventos u otras razones, con un motivo visible.
+Cancelar reservas y registrar el motivo.
+Actualizar el estado de pago: pendiente, voucher recibido, pagado, rechazado o reembolsado.
+Configurar tarifas por hora mediante rangos de horas. Cada tarifa tendrá hora de inicio, hora de fin y precio.
+El administrador podrá crear, editar, activar y desactivar rangos. 
+Evita rangos superpuestos y define qué ocurre si una hora no tiene una tarifa configurada: no permitas reservarla y muestra un aviso al administrador.
+
+Configurar los datos de contacto y los números de Yape, Plin y WhatsApp.
+
+Estados y reglas:
+
+Mantén separados el estado de la reserva y el estado del pago. Como mínimo:
+Reserva: pendiente de confirmación, confirmada, rechazada, pagada.
+Pago: pendiente, voucher recibido, pagado, rechazado, reembolsado.
+
+No marques una reserva como pagada automáticamente por recibir un archivo o un mensaje de WhatsApp. 
+La verificación del pago y el cambio a “pagado” los realiza un administrador. Guarda quién hizo cada cambio y cuándo.
+
+Seguridad y experiencia
+
+Implementa permisos por rol tanto en la interfaz como en las políticas de acceso a datos de Supabase.
+Protege la información personal y los comprobantes; solo el cliente correspondiente y los administradores pueden acceder a ellos.
+Valida archivos de voucher por tipo y tamaño, y almacénalos de forma privada.
+Muestra mensajes claros al cliente cuando una solicitud esté pendiente y evita presentarla como una reserva confirmada.
+Incluye estados de carga, errores, confirmaciones y vistas vacías.
+No expongas claves secretas en el frontend. Usa variables de entorno y documenta su configuración.
+Entregables:
+Esquema de base de datos, las reglas de permisos y los criterios de aceptación. 
+Documenta cómo configurar la aplicación.
+Crea el primer administrador e incluye datos de demostración claramente identificados como ficticios y deja las credenciales, números de contacto y tarifas reales configurables.

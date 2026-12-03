@@ -1,0 +1,301 @@
+import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from 'react';
+import { Session, User } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabase';
+import { UserRole, UserProfile } from '@/types';
+
+// ============================================
+// Auth Context Types
+// ============================================
+
+interface AuthContextType {
+  // User state
+  user: UserProfile | null;
+  session: Session | null;
+  loading: boolean;
+  
+  // Authentication methods
+  signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
+  signUp: (email: string, password: string, fullName: string, phone?: string) => Promise<{ error: Error | null }>;
+  signOut: () => Promise<void>;
+  
+  // Role helpers
+  isAuthenticated: boolean;
+  isAdmin: boolean;
+  hasRole: (role: UserRole) => boolean;
+  
+  // Session management
+  refreshSession: () => Promise<void>;
+  clearError: () => void;
+  
+  // Error state
+  error: string | null;
+}
+
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+// ============================================
+// Auth Provider Component
+// ============================================
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Fetch user profile from database
+  const fetchUserProfile = useCallback(async (userId: string): Promise<UserProfile | null> => {
+    try {
+      const { data, error: profileError } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      if (profileError || !data) {
+        console.error('Error fetching user profile:', profileError);
+        return null;
+      }
+
+      return data as unknown as UserProfile;
+    } catch (err) {
+      console.error('Exception fetching user profile:', err);
+      return null;
+    }
+  }, []);
+
+  // Initialize auth state
+  useEffect(() => {
+    let isMounted = true;
+
+    const initializeAuth = async () => {
+      try {
+        const { data: { session: currentSession } } = await supabase.auth.getSession();
+        
+        if (isMounted && currentSession?.user) {
+          setSession(currentSession);
+          const profile = await fetchUserProfile(currentSession.user.id);
+          if (isMounted) {
+            setUser(profile);
+          }
+        }
+      } catch (err) {
+        console.error('Error initializing auth:', err);
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    initializeAuth();
+
+    // Subscribe to auth state changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      async (event, session) => {
+        if (!isMounted) return;
+
+        if (event === 'SIGNED_IN' && session?.user) {
+          setSession(session);
+          const profile = await fetchUserProfile(session.user.id);
+          setUser(profile);
+        } else if (event === 'SIGNED_OUT') {
+          setUser(null);
+          setSession(null);
+        } else if (event === 'TOKEN_REFRESHED' && session) {
+          setSession(session);
+        } else if (event === 'INITIAL_SESSION' && session?.user) {
+          setSession(session);
+          const profile = await fetchUserProfile(session.user.id);
+          setUser(profile);
+        }
+        
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, [fetchUserProfile]);
+
+  // Sign in method
+  const signIn = async (email: string, password: string): Promise<{ error: Error | null }> => {
+    setError(null);
+    try {
+      const { error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (authError) {
+        setError(getAuthErrorMessage(authError.message));
+        return { error: new Error(authError.message) };
+      }
+
+      return { error: null };
+    } catch (err) {
+      const errorMessage = 'Error al iniciar sesión. Por favor intenta de nuevo.';
+      setError(errorMessage);
+      return { error: new Error(errorMessage) };
+    }
+  };
+
+  // Sign up method
+  const signUp = async (
+    email: string,
+    password: string,
+    fullName: string,
+    phone?: string
+  ): Promise<{ error: Error | null }> => {
+    setError(null);
+    try {
+      const { error: authError, data } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            full_name: fullName,
+            phone: phone || '',
+          },
+        },
+      });
+
+      if (authError) {
+        setError(getAuthErrorMessage(authError.message));
+        return { error: new Error(authError.message) };
+      }
+
+      // If user was created successfully but requires confirmation
+      if (data.user && !data.session) {
+        // Email confirmation required
+        return { error: null };
+      }
+
+      return { error: null };
+    } catch (err) {
+      const errorMessage = 'Error al registrar usuario. Por favor intenta de nuevo.';
+      setError(errorMessage);
+      return { error: new Error(errorMessage) };
+    }
+  };
+
+  // Sign out method
+  const signOut = async () => {
+    try {
+      await supabase.auth.signOut();
+      setUser(null);
+      setSession(null);
+    } catch (err) {
+      console.error('Error signing out:', err);
+      // Still clear local state even if remote sign out fails
+      setUser(null);
+      setSession(null);
+    }
+  };
+
+  // Refresh session
+  const refreshSession = async () => {
+    try {
+      const { data: { session: newSession } } = await supabase.auth.refreshSession();
+      if (newSession) {
+        setSession(newSession);
+      }
+    } catch (err) {
+      console.error('Error refreshing session:', err);
+    }
+  };
+
+  // Clear error state
+  const clearError = () => {
+    setError(null);
+  };
+
+  // Role checking helpers
+  const isAuthenticated = !!user && !!session;
+  const isAdmin = user?.role === UserRole.ADMINISTRATOR;
+  
+  const hasRole = (role: UserRole): boolean => {
+    return user?.role === role;
+  };
+
+  // Value object for context
+  const value: AuthContextType = {
+    user,
+    session,
+    loading,
+    signIn,
+    signUp,
+    signOut,
+    isAuthenticated,
+    isAdmin,
+    hasRole,
+    refreshSession,
+    clearError,
+    error,
+  };
+
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+// ============================================
+// useAuth Hook
+// ============================================
+
+export default function useAuth(): AuthContextType {
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
+}
+
+// ============================================
+// Helper Functions
+// ============================================
+
+/**
+ * Get user-friendly error message for auth errors
+ */
+function getAuthErrorMessage(errorMessage: string): string {
+  // Handle common Supabase auth errors
+  if (errorMessage.includes('Invalid login credentials')) {
+    return 'Correo electrónico o contraseña incorrectos.';
+  }
+  if (errorMessage.includes('Email not confirmed')) {
+    return 'Por favor confirma tu correo electrónico antes de iniciar sesión.';
+  }
+  if (errorMessage.includes('User already registered')) {
+    return 'Este correo electrónico ya está registrado.';
+  }
+  if (errorMessage.includes('Password should be at least')) {
+    return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  if (errorMessage.includes('Invalid email')) {
+    return 'Por favor ingresa un correo electrónico válido.';
+  }
+  if (errorMessage.includes('Too many requests')) {
+    return 'Demasiados intentos. Por favor espera antes de intentar de nuevo.';
+  }
+  if (errorMessage.includes('Network error')) {
+    return 'Error de conexión. Verifica tu conexión a internet.';
+  }
+  
+  // Default message for unknown errors
+  return 'Error de autenticación. Por favor intenta de nuevo.';
+}
+
+// ============================================
+// Auth Error Interface for Reference
+// ============================================
+
+export interface AuthError {
+  message: string;
+  status?: number;
+  name?: string;
+}
