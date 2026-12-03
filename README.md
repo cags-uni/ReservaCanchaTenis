@@ -567,30 +567,10 @@ chore: Tareas de mantenimiento
 
 ## Licencia
 
-Este proyecto está bajo la Licencia MIT. Consulta el archivo [LICENSE](LICENSE) para más detalles.
-
 ```
-MIT License
+Copyright (c) 2026 Club de Tenis Leoncio Prado
 
-Copyright (c) 2024 Club Leoncio Prado Tenis
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Esta aplicación ha sido desarrollada para uso exclusivo del Club de Tenis Leoncio Prado. 
 ```
 
 ---
@@ -599,9 +579,9 @@ SOFTWARE.
 
 Para soporte, contacta:
 
-- **Email**: soporte@clubtenis.com
-- **WhatsApp**: +51 912 345 678
+- **Email**: cags_uni@hotmail.com
+- **WhatsApp**: +51 937 463 244
 
 ---
 
-Desarrollado con ❤️ para el Club Leoncio Prado Tenis
+Desarrollado con ❤️ para el Club de Tenis Leoncio Prado
