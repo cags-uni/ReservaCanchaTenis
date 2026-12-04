@@ -43,3 +43,4 @@ TEST_REPORT_*.md
 
 # Supabase
 supabase/.env
+.vercel
