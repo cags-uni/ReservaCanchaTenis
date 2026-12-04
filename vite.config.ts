@@ -44,12 +44,17 @@ export default defineConfig({
       },
     },
     rollupOptions: {
-      manualChunks: {
-        vendor: ['react', 'react-dom'],
-        router: ['react-router-dom'],
-        supabase: ['@supabase/supabase-js'],
-      },
       output: {
+        // Libraries that rarely change go in their own files, so browsers keep them
+        // cached between deploys. (manualChunks must live inside `output`.)
+        manualChunks(id) {
+          const path = id.replace(/\\/g, '/');
+          if (!path.includes('/node_modules/')) return undefined;
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(path)) return 'vendor';
+          if (/\/node_modules\/(react-router|react-router-dom|@remix-run)\//.test(path)) return 'router';
+          if (path.includes('/node_modules/@supabase/')) return 'supabase';
+          return undefined;
+        },
         assetFileNames: (assetInfo) => {
           const info = assetInfo.name.split('.');
           const ext = info[info.length - 1];
