@@ -35,7 +35,9 @@ export function classifyNetworkError(error: unknown): NetworkError {
     };
   }
 
-  const err = error as Record<string, unknown>;
+  // A plain string is treated as the error message
+  const err: Record<string, unknown> =
+    typeof error === 'string' ? { message: error } : (error as Record<string, unknown>);
 
   // Check if navigator is offline
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -162,7 +164,8 @@ export function classifyNetworkError(error: unknown): NetworkError {
   }
 
   // Check error message for common patterns
-  const errorMessage = err.message ? String(err.message).toLowerCase() : '';
+  const rawMessage = err.message ? String(err.message) : '';
+  const errorMessage = rawMessage.toLowerCase();
 
   if (errorMessage.includes('network') || errorMessage.includes('fetch')) {
     return {
@@ -183,7 +186,7 @@ export function classifyNetworkError(error: unknown): NetworkError {
   // Generic network error
   return {
     type: 'unknown',
-    message: errorMessage || 'Error de conexión',
+    message: rawMessage || 'Error de conexión',
     isRetryable: true,
   };
 }

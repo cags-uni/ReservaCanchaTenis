@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { DEFAULT_CLUB_NAME } from '@/lib/club';
 import type { FareRange } from '@/types';
 import { handleDatabaseError, handleCourtError } from '@/utils/databaseErrors';
 
@@ -70,7 +71,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   slot_duration: 60,
   buffer_time: 0,
   fare_ranges: [],
-  club_name: 'Club Leoncio Prado Tenis',
+  club_name: DEFAULT_CLUB_NAME,
   address: '',
   phone: '',
   email: '',

@@ -7,7 +7,9 @@ import { supabase } from '@/lib/supabase';
 import { formatPriceToPEN } from '@/lib/currencyUtils';
 import { formatDateToDD_MM_AAAA, formatTimeSlotRange, getTodayInLima, getTimeSlots, isDateNotInPast } from '@/lib/dateUtils';
 import { createDirectReservation } from '@/api/reservation';
-import { validateCustomerInfo, getErrorsRecord } from '@/utils/validation';
+import { validateCustomerInfoIntl } from '@/utils/validation';
+import { DEFAULT_COUNTRY_ISO, buildInternationalPhone } from '@/lib/phone';
+import PhoneField from '../common/PhoneField';
 
 // ============================================
 // Types
@@ -53,7 +55,8 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
   const [date, setDate] = useState('');
   const [startHour, setStartHour] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
+  const [phoneIso, setPhoneIso] = useState(DEFAULT_COUNTRY_ISO);
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [price, setPrice] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'direct'>('cash');
@@ -80,7 +83,8 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
       setDate(defaultDate ?? today);
       setStartHour(null);
       setCustomerName('');
-      setCustomerPhone('');
+      setPhoneIso(DEFAULT_COUNTRY_ISO);
+      setPhoneNumber('');
       setCustomerEmail('');
       setPaymentMethod('cash');
       setNotes('');
@@ -179,15 +183,16 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
 
   // Validate customer info using the new validation utilities
   const validateFormData = (): boolean => {
-    const result = validateCustomerInfo({
+    const errors = validateCustomerInfoIntl({
       customerName,
-      customerPhone,
       customerEmail,
+      phoneIso,
+      phoneNumber,
     });
+    const isValid = Object.keys(errors).length === 0;
 
-    if (!result.isValid) {
-      const errorsRecord = getErrorsRecord(result.errors);
-      setValidationErrors(errorsRecord);
+    if (!isValid) {
+      setValidationErrors(errors as Record<string, string>);
 
       // Focus on first error field
       if (typeof document !== 'undefined') {
@@ -196,7 +201,7 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
       }
     }
 
-    return result.isValid;
+    return isValid;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -230,7 +235,7 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
         date,
         startHour: startHour!,
         customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
+        customerPhone: buildInternationalPhone(phoneIso, phoneNumber),
         customerEmail: customerEmail.trim() || undefined,
         price,
         paymentMethod,
@@ -380,29 +385,21 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
       {/* Customer Phone */}
       <div>
         <label htmlFor="customerPhone" className="label">
-          Teléfono (WhatsApp) <span className="text-red-500">*</span>
+          N&uacute;mero de WhatsApp <span className="text-red-500">*</span>
         </label>
-        <input
-          type="tel"
+        <PhoneField
           id="customerPhone"
-          className={`input ${validationErrors.customerPhone ? 'border-red-300' : ''}`}
-          value={customerPhone}
-          onChange={(e) => {
-            const value = e.target.value.replace(/\D/g, '').slice(0, 9);
-            setCustomerPhone(value);
+          variant="admin"
+          value={{ iso: phoneIso, number: phoneNumber }}
+          onChange={({ iso, number }) => {
+            setPhoneIso(iso);
+            setPhoneNumber(number);
             setValidationErrors((prev) => ({ ...prev, customerPhone: '' }));
           }}
-          placeholder="9xxxxxxxx"
-          required
+          error={validationErrors.customerPhone}
           disabled={isLoading}
-          maxLength={9}
-          aria-invalid={validationErrors.customerPhone ? 'true' : 'false'}
-          aria-describedby={validationErrors.customerPhone ? 'customerPhone-error' : 'phone-helper'}
         />
-        <p id="phone-helper" className="text-xs text-gray-500 mt-1">Formato: 9 dígitos (ej: 987654321)</p>
-        <FieldError error={validationErrors.customerPhone} />
       </div>
-
       {/* Customer Email (Optional) */}
       <div>
         <label htmlFor="customerEmail" className="label">

@@ -14,7 +14,7 @@ import {
   DEFAULT_PRICE,
   MIN_HOUR,
   MAX_HOUR,
-} from '../lib/fareRange';
+} from '../../lib/fareRange';
 
 describe('fareRange', () => {
   // ============================================
@@ -149,7 +149,7 @@ describe('fareRange', () => {
     });
 
     it('returns 80 for afternoon default rate', () => {
-      expect(getPriceForHour(17, 1, mockFareRanges)).toBe(80); // Falls back to default
+      expect(getPriceForHour(17, null, mockFareRanges)).toBe(80); // All-courts afternoon rate (Court 1 has its own 17-21 rate)
     });
 
     it('returns 60 for morning rate', () => {
@@ -184,7 +184,7 @@ describe('fareRange', () => {
 
     it('handles range spanning multiple fare ranges', () => {
       // 15:30 to 17:30 spans morning (ends at 16) and afternoon (starts at 16)
-      const result = getPricesForHourRange(15, 18, 1, mockFareRanges);
+      const result = getPricesForHourRange(15, 18, null, mockFareRanges); // all-courts rates
       expect(result).toHaveLength(3);
       expect(result[0]).toEqual({ hour: 15, price: 60 }); // Morning rate
       expect(result[1]).toEqual({ hour: 16, price: 80 }); // Default afternoon rate
@@ -225,7 +225,7 @@ describe('fareRange', () => {
 
     it('calculates total for hours with different rates', () => {
       // 15-18 spans 15-16 (S/60) and 16-18 (S/80)
-      const total = calculateReservationPrice(15, 18, 1, mockFareRanges);
+      const total = calculateReservationPrice(15, 18, null, mockFareRanges); // all-courts rates
       expect(total).toBe(220); // 1*60 + 2*80
     });
 
@@ -301,7 +301,7 @@ describe('fareRange', () => {
 
   describe('findOverlappingFareRanges', () => {
     it('returns empty array when no overlap', () => {
-      const newRange = { id: 10, court_id: null, start_hour: 12, end_hour: 15, price_per_hour: 70, is_active: true };
+      const newRange = { id: 10, court_id: 3, start_hour: 12, end_hour: 15, price_per_hour: 70, is_active: true }; // court with no ranges
       const result = findOverlappingFareRanges(newRange, mockFareRanges);
       expect(result).toHaveLength(0);
     });

@@ -1,7 +1,7 @@
 {
   "name": "Cancha Tenis - Reservas",
   "short_name": "Cancha Tenis",
-  "description": "Sistema de reservas de canchas de tenis del Club Leoncio Prado",
+  "description": "Sistema de reservas de canchas de tenis del Club de Tenis Leoncio Prado",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

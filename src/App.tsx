@@ -6,6 +6,7 @@ import { ToastProvider } from '@/hooks/useToast';
 import { ToastContainer } from '@/hooks/useToast';
 import { OfflineIndicator } from '@/components/common/OfflineIndicator';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
+import TopBar from '@/components/layout/TopBar';
 import { routes, AppRoute } from './routes';
 
 // ============================================
@@ -56,15 +57,8 @@ function App() {
               <ToastContainer />
               <OfflineIndicator />
               
-              <div className="min-h-screen bg-gray-50">
-                {/* Header - Only show on non-admin routes */}
-                <header className="bg-green-600 text-white py-4 px-4 shadow-md">
-                  <div className="max-w-[1200px] mx-auto">
-                    <h1 className="text-xl font-bold">Club Leoncio Prado Tenis</h1>
-                    <p className="text-green-100 text-sm">Sistema de Reservas</p>
-                  </div>
-                </header>
-                
+              <div className="min-h-screen bg-sp-bg">
+                <TopBar />
                 <main>
                   <Routes>
                     {renderRoutes(routes)}

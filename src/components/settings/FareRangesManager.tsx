@@ -319,7 +319,7 @@ const FareRangesManager: React.FC = () => {
 
       {loading ? (
         <div className="flex items-center justify-center py-12">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600" />
+          <div role="status" aria-label="Cargando tarifas" className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600" />
         </div>
       ) : sortedRanges.length === 0 ? (
         <div className="text-center py-12 bg-gray-50 rounded-lg">

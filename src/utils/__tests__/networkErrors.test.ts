@@ -205,7 +205,7 @@ describe('networkErrors', () => {
       };
       const message = getUserMessage(error);
 
-      expect(message).toContain('Sin conexión a internet');
+      expect(message).toContain('No tienes conexión a internet');
       expect(message).toContain('guardarán');
     });
 
@@ -299,7 +299,7 @@ describe('networkErrors', () => {
         .mockRejectedValueOnce(new Error('fail 2'))
         .mockResolvedValue('success');
 
-      const result = await retryWithBackoff(mockFn, { maxRetries: 3 });
+      const result = await retryWithBackoff(mockFn, { maxRetries: 3, initialDelay: 1 });
 
       expect(result).toBe('success');
       expect(mockFn).toHaveBeenCalledTimes(3);
@@ -308,7 +308,7 @@ describe('networkErrors', () => {
     it('should throw after max retries', async () => {
       const mockFn = vi.fn().mockRejectedValue(new Error('always fails'));
 
-      await expect(retryWithBackoff(mockFn, { maxRetries: 2 })).rejects.toThrow('always fails');
+      await expect(retryWithBackoff(mockFn, { maxRetries: 2, initialDelay: 1 })).rejects.toThrow('always fails');
       expect(mockFn).toHaveBeenCalledTimes(3); // Initial + 2 retries
     });
 

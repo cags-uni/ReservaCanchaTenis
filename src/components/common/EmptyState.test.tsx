@@ -79,14 +79,17 @@ describe('EmptyState Component', () => {
   });
 
   it('applies different sizes', () => {
+    // The size class is on the icon wrapper (the parent of the default emoji span)
+    const iconWrapper = () => screen.getByText('\u{1F4ED}').parentElement;
+
     const { rerender } = render(<EmptyState title="Small" size="sm" />);
-    expect(screen.getByText('Small').parentElement).toHaveClass('text-3xl');
+    expect(iconWrapper()).toHaveClass('text-3xl');
 
     rerender(<EmptyState title="Medium" size="md" />);
-    expect(screen.getByText('Medium').parentElement).toHaveClass('text-5xl');
+    expect(iconWrapper()).toHaveClass('text-5xl');
 
     rerender(<EmptyState title="Large" size="lg" />);
-    expect(screen.getByText('Large').parentElement).toHaveClass('text-6xl');
+    expect(iconWrapper()).toHaveClass('text-6xl');
   });
 
   it('applies custom className', () => {

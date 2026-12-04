@@ -22,4 +22,7 @@ export { default as useOfflineQueue } from './useOfflineQueue';
 export { default as useAuditLog } from './useAuditLog';
 export { default as useToast, ToastProvider } from './useToast';
 export { default as useAsync, type AsyncStatus, type UseAsyncOptions, type UseAsyncResult } from './useAsync';
-export { default as usePendingCount } from './usePendingCount';
+export { default as usePendingCount, usePendingPaymentsCount } from './usePendingCount';
+export { useOccupiedSlots, occupiedSlotKey } from './useOccupiedSlots';
+export { useBookingSelection, bookingKey, sortBookings } from './useBookingSelection';
+export type { BookingItem } from './useBookingSelection';

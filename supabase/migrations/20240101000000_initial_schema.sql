@@ -13,7 +13,8 @@ CREATE TYPE reservation_status AS ENUM (
   'pending_confirmation',
   'confirmed',
   'rejected',
-  'paid'
+  'paid',
+  'available'
 );
 
 CREATE TYPE payment_status AS ENUM (
@@ -266,31 +267,6 @@ CREATE POLICY "Admins can view all audit logs" ON reservation_audit_log
 
 CREATE POLICY "System can create audit logs" ON reservation_audit_log
   FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
-
--- ============================================
--- TASK 2.4: Insert Initial Demo Data
--- Reference: Requirements 2, 17, 18
--- ============================================
-
--- Insert courts (Cancha 1, Cancha 2)
-INSERT INTO courts (id, name, is_active) VALUES
-  (1, 'Cancha 1', true),
-  (2, 'Cancha 2', true);
-
--- Insert fare ranges (morning, afternoon, evening pricing)
-INSERT INTO fare_ranges (id, start_hour, end_hour, price, is_active) VALUES
-  (1, 7, 12, 50.00, true),   -- Morning: S/ 50
-  (2, 12, 17, 60.00, true),  -- Afternoon: S/ 60
-  (3, 17, 22, 80.00, true);  -- Evening: S/ 80
-
--- Insert settings (Yape, Plin, WhatsApp numbers, club name)
-INSERT INTO settings (key, value, description) VALUES
-  ('club_name', 'Club Leoncio Prado Tenis', 'Name of the tennis club'),
-  ('yape_number', '999888777', 'Yape payment phone number'),
-  ('plin_number', '999888777', 'Plin payment phone number'),
-  ('whatsapp_number', '51999888777', 'WhatsApp contact number for the club'),
-  ('opening_hour', '7', 'Court opening hour (24h format)'),
-  ('closing_hour', '22', 'Court closing hour (24h format)');
 
 -- Create a trigger function to automatically create profiles on user registration
 CREATE OR REPLACE FUNCTION public.handle_new_user()

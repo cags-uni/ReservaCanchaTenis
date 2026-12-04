@@ -1,36 +1,52 @@
 // WhatsApp utility functions for the Tennis Court Reservation PWA
 // Uses the wa.me API for generating WhatsApp links
 
+import { getCountry, splitInternationalPhone } from './phone';
+
 // ============================================
 // Constants
 // ============================================
 
 const WHATSAPP_API_BASE = 'https://wa.me';
-const COUNTRY_CODE = '51'; // Peru
+/** Peru. Assumed for numbers saved without a country code (legacy data). */
+const COUNTRY_CODE = '51';
 
 // ============================================
 // Phone Number Formatting
 // ============================================
 
 /**
- * Format a phone number for WhatsApp API
- * Removes all non-numeric characters and handles country code
- * @param phone - Phone number in any format
- * @returns Formatted phone number without country code prefix
- * @example "51 999 888 777" → "999888777"
- * @example "+51999888777" → "999888777"
- * @example "999-888-777" → "999888777"
+ * Number in the format wa.me expects: digits only, country code included.
+ * Accepts the international format used by the app ("+573001234567"), a bare
+ * Peruvian mobile ("987654321", how older reservations were saved) and numbers
+ * that already carry their country code ("51987654321").
+ * @example "+51 987 654 321" -> "51987654321"
+ * @example "987654321"       -> "51987654321"
+ * @example "+57 300 123 4567" -> "573001234567"
+ */
+export function toWhatsAppNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+
+  // Explicit international format: the country code is already there
+  if (phone.trim().startsWith('+')) return digits;
+
+  // Legacy Peruvian mobile without country code
+  if (digits.length === 9 && digits.startsWith('9')) return COUNTRY_CODE + digits;
+
+  // Long enough to already include a country code
+  if (digits.length >= 10) return digits;
+
+  // Short number without a code: assume Peru
+  return COUNTRY_CODE + digits;
+}
+
+/**
+ * Format a phone number for the WhatsApp API (see toWhatsAppNumber).
+ * Kept under its original name for existing callers.
  */
 export function formatPhoneForWhatsApp(phone: string): string {
-  // Remove all non-digit characters
-  const cleaned = phone.replace(/\D/g, '');
-  
-  // Remove country code if present
-  if (cleaned.startsWith(COUNTRY_CODE)) {
-    return cleaned.substring(COUNTRY_CODE.length);
-  }
-  
-  return cleaned;
+  return toWhatsAppNumber(phone);
 }
 
 /**
@@ -41,53 +57,55 @@ export function formatPhoneForWhatsApp(phone: string): string {
  */
 export function isValidPeruvianPhone(phone: string): boolean {
   const cleaned = phone.replace(/\D/g, '');
-  
+
   // Check for 9 digits (Peruvian mobile)
   if (cleaned.length === 9 && cleaned.startsWith('9')) {
     return true;
   }
-  
+
   // Check for 11 digits with country code (51 + 9 digits)
   if (cleaned.length === 11 && cleaned.startsWith(COUNTRY_CODE)) {
     return true;
   }
-  
+
   return false;
 }
 
+const groupPeruvian = (number: string) =>
+  `${number.slice(0, 3)} ${number.slice(3, 6)} ${number.slice(6, 9)}`;
+
 /**
- * Format phone number for display in Peru
- * @param phone - Phone number in any format
- * @returns Formatted phone like "999 888 777"
+ * Format a phone number for display.
+ * Peruvian numbers: "999 888 777". Other countries: "+57 3001234567".
+ * Anything unrecognized is returned unchanged.
  */
 export function formatPhoneForDisplay(phone: string): string {
   const cleaned = phone.replace(/\D/g, '');
-  
+
   if (cleaned.length === 9) {
-    return `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)} ${cleaned.slice(6, 9)}`;
+    return groupPeruvian(cleaned);
   }
-  
+
   if (cleaned.length === 11 && cleaned.startsWith(COUNTRY_CODE)) {
-    const number = cleaned.substring(COUNTRY_CODE.length);
-    return `${number.slice(0, 3)} ${number.slice(3, 6)} ${number.slice(6, 9)}`;
+    return groupPeruvian(cleaned.substring(COUNTRY_CODE.length));
   }
-  
+
+  const international = splitInternationalPhone(phone);
+  if (international) {
+    return international.iso === 'PE'
+      ? groupPeruvian(international.number)
+      : `+${getCountry(international.iso).dial} ${international.number}`;
+  }
+
   return phone;
 }
 
 /**
- * Add country code to a phone number if not present
- * @param phone - Phone number
- * @returns Phone number with country code
+ * Phone number with its country code (digits only).
+ * Numbers that already include one are left as they are.
  */
 export function addCountryCode(phone: string): string {
-  const cleaned = phone.replace(/\D/g, '');
-  
-  if (cleaned.startsWith(COUNTRY_CODE)) {
-    return cleaned;
-  }
-  
-  return `${COUNTRY_CODE}${cleaned}`;
+  return toWhatsAppNumber(phone);
 }
 
 // ============================================
@@ -96,25 +114,23 @@ export function addCountryCode(phone: string): string {
 
 /**
  * Generate a WhatsApp link with pre-filled message
- * @param phone - Phone number in any format
+ * @param phone - Phone number in any supported format
  * @param message - Message to pre-fill
  * @returns Full WhatsApp URL
- * @example generateWhatsAppLink("999888777", "Hola") → "https://wa.me/999888777?text=Hola"
+ * @example generateWhatsAppLink("999888777", "Hola") -> "https://wa.me/51999888777?text=Hola"
  */
 export function generateWhatsAppLink(phone: string, message: string): string {
-  const formattedPhone = formatPhoneForWhatsApp(phone);
   const encodedMessage = encodeURIComponent(message);
-  return `${WHATSAPP_API_BASE}/${formattedPhone}?text=${encodedMessage}`;
+  return `${WHATSAPP_API_BASE}/${toWhatsAppNumber(phone)}?text=${encodedMessage}`;
 }
 
 /**
  * Generate a direct WhatsApp link without message
- * @param phone - Phone number in any format
+ * @param phone - Phone number in any supported format
  * @returns Full WhatsApp URL
  */
 export function generateDirectWhatsAppLink(phone: string): string {
-  const formattedPhone = formatPhoneForWhatsApp(phone);
-  return `${WHATSAPP_API_BASE}/${formattedPhone}`;
+  return `${WHATSAPP_API_BASE}/${toWhatsAppNumber(phone)}`;
 }
 
 /**
@@ -129,10 +145,9 @@ export function generateSupportLink(
   subject: string,
   description?: string
 ): string {
-  const message = `*Consulta: ${subject}*\n\n${description || 'Por favor, ingresa los detalles de tu consulta aquí...'}`;
+  const message = `*Consulta: ${subject}*\n\n${description || 'Por favor, ingresa los detalles de tu consulta aqu\u00ed...'}`;
   return generateWhatsAppLink(phone, message);
 }
-
 // ============================================
 // Message Templates
 // ============================================
@@ -153,15 +168,13 @@ export function createReservationConfirmationMessage(
   hour: number,
   price: number
 ): string {
-  const ampm = hour >= 12 ? 'PM' : 'AM';
-  const displayHour = hour % 12 || 12;
-  const endHour = displayHour + 1;
-  
+  const timeRange = formatHourRange12(hour);
+
   return `Hola ${customerName}, tu reserva ha sido confirmada:
 
 🏟️ Cancha: ${courtName}
 📅 Fecha: ${date}
-🕐 Hora: ${displayHour}:00 - ${endHour}:00 ${ampm}
+🕐 Hora: ${timeRange}
 💰 Precio: S/ ${price.toFixed(2)}
 
 ¡Te esperamos en la cancha!`;
@@ -230,7 +243,7 @@ Te recordamos que tu reserva está pendiente de pago:
 Datos de pago:
 • Yape: ${formatPhoneForDisplay(yapeNumber)}
 
-Por favor, envía tu voucher de pago una vez realizado.`;
+Por favor, envía tu comprobante de pago una vez realizado.`;
 }
 
 /**
@@ -290,10 +303,42 @@ export function createNewReservationNotification(
 Por favor, revisar y confirmar o rechazar.`;
 }
 
+/**
+ * Create a neutral message to contact a customer about their reservation
+ * @param customerName - Customer's name
+ * @param courtName - Court name
+ * @param date - Date in DD/MM/AAAA format
+ * @param hour - Hour in 24-hour format
+ * @returns Formatted message string
+ */
+export function createReservationContactMessage(
+  customerName: string,
+  courtName: string,
+  date: string,
+  hour: number
+): string {
+  return `Hola ${customerName}, te escribimos del club sobre tu reserva:
+
+\u{1F3DF}\uFE0F Cancha: ${courtName}
+\u{1F4C5} Fecha: ${date}
+\u{1F550} Hora: ${formatHourRange12(hour)}`;
+}
 // ============================================
 // Helper Functions
 // ============================================
 
+/**
+ * Hour slot as a 12-hour range: 14 -> "2:00 - 3:00 PM", 11 -> "11:00 AM - 12:00 PM"
+ */
+function formatHourRange12(hour: number): string {
+  const start = hour % 12 || 12;
+  const end = (hour + 1) % 12 || 12;
+  const startPeriod = hour % 24 >= 12 ? 'PM' : 'AM';
+  const endPeriod = (hour + 1) % 24 >= 12 ? 'PM' : 'AM';
+  return startPeriod === endPeriod
+    ? `${start}:00 - ${end}:00 ${startPeriod}`
+    : `${start}:00 ${startPeriod} - ${end}:00 ${endPeriod}`;
+}
 /**
  * Format hour to 12-hour format
  */
@@ -307,9 +352,8 @@ function formatHourTo12Hour(hour: number): string {
  * Check if a phone number is valid for WhatsApp API
  */
 export function isValidWhatsAppNumber(phone: string): boolean {
-  const cleaned = phone.replace(/\D/g, '');
-  // WhatsApp numbers must be 10-15 digits after country code removal
-  const formatted = formatPhoneForWhatsApp(phone);
+  // Country code + number: 10 to 15 digits (E.164)
+  const formatted = toWhatsAppNumber(phone);
   return formatted.length >= 10 && formatted.length <= 15;
 }
 
@@ -327,13 +371,13 @@ export function createVoucherUploadLink(
   date: string,
   courtName: string
 ): string {
-  const message = `📤 Envío de Voucher de Pago
+  const message = `📤 Envío de Comprobante de Pago
 
 👤 Cliente: ${customerName}
 📅 Fecha de reserva: ${date}
 🏟️ Cancha: ${courtName}
 
-Por favor, adjunta tu comprobante de pago (foto del voucher Yape/Plin).`;
+Por favor, adjunta tu comprobante de pago (foto del comprobante Yape/Plin).`;
   return generateWhatsAppLink(adminPhone, message);
 }
 

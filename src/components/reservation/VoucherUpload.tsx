@@ -116,7 +116,7 @@ const VoucherUpload: React.FC<VoucherUploadProps> = ({
         accept=".jpg,.jpeg,.png,image/jpeg,image/png"
         onChange={handleFileSelect}
         className="sr-only"
-        aria-label="Subir voucher"
+        aria-label="Subir comprobante"
         disabled={isUploading}
       />
 
@@ -132,11 +132,11 @@ const VoucherUpload: React.FC<VoucherUploadProps> = ({
             onKeyDown={handleKeyDown}
             role="button"
             tabIndex={0}
-            aria-label="Voucher subido, click para cambiar"
+            aria-label="Comprobante subido, click para cambiar"
           >
             <img
               src={previewUrl}
-              alt="Voucher de pago"
+              alt="Comprobante de pago"
               className="w-full h-48 object-cover"
             />
 
@@ -144,7 +144,7 @@ const VoucherUpload: React.FC<VoucherUploadProps> = ({
               type="button"
               onClick={handleRemove}
               className="absolute top-2 right-2 p-1.5 bg-red-500 hover:bg-red-600 text-white rounded-full shadow-lg transition-colors focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
-              aria-label="Eliminar voucher"
+              aria-label="Eliminar comprobante"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -187,7 +187,7 @@ const VoucherUpload: React.FC<VoucherUploadProps> = ({
           onKeyDown={handleKeyDown}
           role="button"
           tabIndex={0}
-          aria-label="Área para subir voucher, click o arrastrar archivo"
+          aria-label="Área para subir comprobante, click o arrastrar archivo"
           aria-invalid={!!error}
         >
           <div className="flex flex-col items-center gap-2">
@@ -196,7 +196,7 @@ const VoucherUpload: React.FC<VoucherUploadProps> = ({
                 <svg className="w-10 h-10 text-gray-400 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
                 </svg>
-                <span className="text-sm text-gray-500">Subiendo voucher...</span>
+                <span className="text-sm text-gray-500">Subiendo comprobante...</span>
               </>
             ) : (
               <>
@@ -214,7 +214,7 @@ const VoucherUpload: React.FC<VoucherUploadProps> = ({
                   />
                 </svg>
                 <div className="space-y-1">
-                  <p className="text-sm text-gray-700 font-medium">Subir voucher</p>
+                  <p className="text-sm text-gray-700 font-medium">Subir comprobante</p>
                   <p className="text-xs text-gray-500">JPG o PNG, máx. 5MB</p>
                 </div>
               </>

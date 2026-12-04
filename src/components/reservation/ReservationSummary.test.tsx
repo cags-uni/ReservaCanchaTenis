@@ -54,8 +54,8 @@ describe('ReservationSummary', () => {
   it('displays price per hour correctly', () => {
     render(<ReservationSummary {...defaultProps} />);
 
-    expect(screen.getByText('Precio por hora')).toBeInTheDocument();
-    expect(screen.getByText('S/ 50.00')).toBeInTheDocument();
+    const row = screen.getByText('Precio por hora').parentElement;
+    expect(row).toHaveTextContent('S/ 50.00');
   });
 
   it('displays total price correctly for single hour', () => {
@@ -64,9 +64,9 @@ describe('ReservationSummary', () => {
     const totalElement = screen.getByText('Total');
     expect(totalElement).toBeInTheDocument();
 
-    // Total should be S/ 50.00
-    const totalPrice = screen.getByText('S/ 50.00');
-    expect(totalPrice).toBeInTheDocument();
+    // Total should be S/ 50.00 (the price per hour shows the same amount in its own row)
+    expect(totalElement.parentElement).toHaveTextContent('S/ 50.00');
+    expect(screen.getAllByText('S/ 50.00')).toHaveLength(2);
   });
 
   it('displays total price correctly for multiple hours', () => {
@@ -92,10 +92,11 @@ describe('ReservationSummary', () => {
   });
 
   it('applies custom className', () => {
-    render(<ReservationSummary {...defaultProps} className="custom-summary" />);
+    const { container } = render(
+      <ReservationSummary {...defaultProps} className="custom-summary" />
+    );
 
-    const card = screen.getByRole('article');
-    expect(card).toHaveClass('custom-summary');
+    expect(container.firstElementChild).toHaveClass('custom-summary');
   });
 
   it('renders with tennis court icon', () => {
@@ -122,10 +123,11 @@ describe('ReservationSummary', () => {
   });
 
   it('handles Date object input', () => {
-    render(<ReservationSummary {...defaultProps} date={new Date('2024-06-20')} />);
+    render(<ReservationSummary {...defaultProps} date={new Date(2024, 5, 20)} />);
 
-    // Should render without errors with Date object
-    expect(screen.getByText(/Jueves|20 de Junio/)).toBeInTheDocument();
+    // A local Date must keep its calendar day (new Date('2024-06-20') would be UTC midnight,
+    // i.e. the 19th in Lima)
+    expect(screen.getByText('Jueves 20 de Junio, 2024')).toBeInTheDocument();
   });
 
   it('displays duration multiplier when greater than 1', () => {

@@ -1,626 +1,692 @@
-import React, { useState, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useUserReservations } from '@/hooks';
-import { supabase } from '@/lib/supabase';
-import { EmptyState, Spinner, Alert, Modal, Skeleton, Card } from '@/components';
-import {
-  formatDateToDD_MM_AAAA,
-  formatTimeSlotRange,
-  getDayName,
-} from '@/lib/dateUtils';
-import { formatPriceToPEN } from '@/lib/currencyUtils';
+import { cancelReservation as cancelReservationApi } from '@/api/reservation';
+import { getComprobantesByReservation, type PaymentComprobante } from '@/api/comprobantes';
+import useAuth from '@/context/AuthContext';
+import ComprobanteGallery from '@/components/common/ComprobanteGallery';
+import UploadComprobanteModal from '@/components/reservation/UploadComprobanteModal';
+import { canUploadComprobante, needsComprobante } from '@/lib/payments';
+import { Alert, Modal, Skeleton } from '@/components';
+import { isSlotInPast } from '@/lib/dateUtils';
+import { describeSlot, money, turnos } from '@/lib/bookingFormat';
 import type { Reservation } from '@/types';
 import { ReservationStatus, PaymentStatus } from '@/types';
 
-// Filter type for reservations
-type ReservationFilter = 'all' | 'upcoming' | 'past' | 'cancelled';
+// ============================================
+// Types and helpers
+// ============================================
 
-// Reservation card component
-interface ReservationCardProps {
+type ReservationFilter = 'upcoming' | 'past' | 'cancelled';
+
+const FILTER_TABS: { key: ReservationFilter; label: string }[] = [
+  { key: 'upcoming', label: 'Pr\u00f3ximas' },
+  { key: 'past', label: 'Pasadas' },
+  { key: 'cancelled', label: 'Canceladas' },
+];
+
+const byDateAsc = (a: Reservation, b: Reservation) =>
+  a.date.localeCompare(b.date) || a.start_hour - b.start_hour || a.court_id - b.court_id;
+
+const byDateDesc = (a: Reservation, b: Reservation) => byDateAsc(b, a);
+
+const isCancelled = (r: Reservation) => r.status === ReservationStatus.REJECTED;
+
+/** A reservation can be cancelled while it has not started and is not cancelled yet. */
+const canCancel = (r: Reservation) => !isCancelled(r) && !isSlotInPast(r.date, r.start_hour);
+
+interface StatusBadge {
+  label: string;
+  className: string;
+}
+
+/** One badge per reservation, combining the booking status and the payment status. */
+const getStatusBadge = (r: Reservation): StatusBadge => {
+  if (isCancelled(r)) return { label: 'Cancelada', className: 'bg-[#fbefeb] text-[#a8503e]' };
+
+  if (r.payment_status === PaymentStatus.PAID || r.status === ReservationStatus.PAID) {
+    return { label: 'Pagada', className: 'bg-[#e4f3e6] text-[#2f6b45]' };
+  }
+  // Payment starts only after the administrator confirmed the reservation
+  if (r.status === ReservationStatus.CONFIRMED) {
+    if (r.payment_status === PaymentStatus.VOUCHER_RECEIVED) {
+      return { label: 'Comprobante enviado', className: 'bg-[#e6f0fb] text-[#35639c]' };
+    }
+    if (r.payment_status === PaymentStatus.REJECTED) {
+      return { label: 'Comprobante rechazado', className: 'bg-[#fbefeb] text-[#a8503e]' };
+    }
+    return { label: 'Confirmada \u00b7 por pagar', className: 'bg-[#e4f3e6] text-[#2f6b45]' };
+  }
+  return { label: 'Pendiente de confirmaci\u00f3n', className: 'bg-[#fdf3dc] text-[#8a6416]' };
+};
+
+const getPaymentLabel = (r: Reservation) => {
+  switch (r.payment_status) {
+    case PaymentStatus.PAID: return 'Pagado';
+    case PaymentStatus.VOUCHER_RECEIVED: return 'Comprobante recibido';
+    case PaymentStatus.REJECTED: return 'Comprobante rechazado';
+    case PaymentStatus.REFUNDED: return 'Reembolsado';
+    default: return 'Pendiente de pago';
+  }
+};
+
+const getStatusLabel = (r: Reservation) => {
+  switch (r.status) {
+    case ReservationStatus.CONFIRMED: return 'Confirmada';
+    case ReservationStatus.PAID: return 'Pagada';
+    case ReservationStatus.REJECTED: return 'Cancelada';
+    default: return 'Pendiente de confirmaci\u00f3n';
+  }
+};
+
+const EMPTY_STATES: Record<ReservationFilter, { title: string; text: string }> = {
+  upcoming: {
+    title: 'No tienes reservas pr\u00f3ximas',
+    text: 'Elige un d\u00eda y reserva tu pr\u00f3xima cancha.',
+  },
+  past: {
+    title: 'Todav\u00eda no tienes reservas pasadas',
+    text: 'Aqu\u00ed aparecer\u00e1n tus partidos ya jugados.',
+  },
+  cancelled: {
+    title: 'No tienes reservas canceladas',
+    text: 'Las reservas que canceles aparecer\u00e1n aqu\u00ed.',
+  },
+};
+
+const BACK_LINK =
+  'mb-[22px] inline-flex items-center gap-2 text-[13px] font-semibold text-[#68766e] hover:text-sp-green sm:mb-[25px]';
+const BTN_BASE =
+  'inline-flex h-12 items-center justify-center rounded-[13px] border px-3.5 font-manrope text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-[50px] sm:px-[22px] sm:text-[13px]';
+const BTN_SECONDARY = `${BTN_BASE} border-[#dce4dc] bg-white text-[#526258] hover:border-[#9eb4a2]`;
+const BTN_PRIMARY = `${BTN_BASE} border-sp-green bg-sp-green text-white shadow-[0_5px_14px_#1f674d20] hover:bg-[#18543e]`;
+
+const DateIcon: React.FC<{ day: string; dayNumber: number; large?: boolean }> = ({
+  day,
+  dayNumber,
+  large = false,
+}) => (
+  <div
+    className={`flex flex-none flex-col items-center justify-center leading-[1.1] bg-[#eef6ed] text-sp-green ${
+      large
+        ? 'h-14 w-[52px] rounded-[14px]'
+        : 'h-11 w-10 rounded-[11px] sm:h-12 sm:w-[45px] sm:rounded-[13px]'
+    }`}
+    aria-hidden="true"
+  >
+    <small className="text-[9px] font-bold tracking-[0.8px]">{day}</small>
+    <strong className="font-manrope text-lg font-bold">{dayNumber}</strong>
+  </div>
+);
+
+// ============================================
+// Reservation row
+// ============================================
+
+interface ReservationRowProps {
   reservation: Reservation;
   onViewDetails: (reservation: Reservation) => void;
   onCancel: (reservation: Reservation) => void;
 }
 
-const ReservationCard: React.FC<ReservationCardProps> = ({
-  reservation,
-  onViewDetails,
-  onCancel,
-}) => {
-  const today = new Date();
-  const now = new Date().getHours();
-  const reservationDate = new Date(reservation.date + 'T00:00:00');
-
-  const isPast =
-    reservationDate < today ||
-    (reservationDate.getTime() === today.getTime() &&
-      reservation.start_hour <= now);
-
-  const canCancel =
-    !isPast && reservation.status !== ReservationStatus.REJECTED;
-
-  const courtName = reservation.court_id === 1 ? 'Cancha 1' : 'Cancha 2';
-  const dayName = getDayName(reservationDate);
-  const formattedDate = `${dayName.charAt(0).toUpperCase() + dayName.slice(1)} ${formatDateToDD_MM_AAAA(reservation.date)}`;
-
-  // Status badge configuration
-  const getStatusConfig = () => {
-    switch (reservation.status) {
-      case ReservationStatus.CONFIRMED:
-      case ReservationStatus.PAID:
-        return { label: 'Confirmado', bg: 'bg-green-100', text: 'text-green-800', icon: '✓' };
-      case ReservationStatus.PENDING_CONFIRMATION:
-        return { label: 'Pendiente de pago', bg: 'bg-yellow-100', text: 'text-yellow-800', icon: '⏳' };
-      case ReservationStatus.REJECTED:
-        return { label: 'Cancelado', bg: 'bg-red-100', text: 'text-red-800', icon: '✕' };
-      default:
-        return { label: reservation.status, bg: 'bg-gray-100', text: 'text-gray-800', icon: '?' };
-    }
-  };
-
-  const statusConfig = getStatusConfig();
+const ReservationRow: React.FC<ReservationRowProps> = ({ reservation, onViewDetails, onCancel }) => {
+  const slot = describeSlot(reservation.date, reservation.start_hour, reservation.court_id);
+  const badge = getStatusBadge(reservation);
+  const cancelled = isCancelled(reservation);
+  const label = `${slot.court}, ${slot.month} ${slot.dayNumber}, ${slot.time}`;
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition-shadow">
-      {/* Header with court and status */}
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              className="w-5 h-5 text-green-600"
-            >
-              <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z" />
-              <path d="M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z" />
-            </svg>
-          </div>
-          <div>
-            <h3 className="font-semibold text-gray-900">{courtName}</h3>
-            <p className="text-sm text-gray-500">Cancha de tenis</p>
-          </div>
-        </div>
-        <span className={`px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${statusConfig.bg} ${statusConfig.text}`}>
-          <span>{statusConfig.icon}</span>
-          {statusConfig.label}
-        </span>
-      </div>
-
-      {/* Date and time */}
-      <div className="flex items-center gap-2 mb-3 text-gray-600">
-        <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-        </svg>
-        <span className="text-sm">{formattedDate} - {formatTimeSlotRange(reservation.start_hour)}</span>
-      </div>
-
-      {/* Price */}
-      <div className="flex items-center justify-between mb-4">
-        <span className="text-lg font-bold text-gray-900">{formatPriceToPEN(reservation.price)}</span>
-        <span className={`text-xs px-2 py-1 rounded-full ${
-          reservation.payment_status === PaymentStatus.PAID
-            ? 'bg-green-50 text-green-700'
-            : reservation.payment_status === PaymentStatus.VOUCHER_RECEIVED
-            ? 'bg-blue-50 text-blue-700'
-            : 'bg-gray-100 text-gray-600'
-        }`}>
-          {reservation.payment_status === PaymentStatus.PAID
-            ? 'Pagado'
-            : reservation.payment_status === PaymentStatus.VOUCHER_RECEIVED
-            ? 'Voucher enviado'
-            : 'Pendiente de pago'}
-        </span>
-      </div>
-
-      {/* Actions */}
-      <div className="flex gap-2">
-        <button
-          onClick={() => onViewDetails(reservation)}
-          className="flex-1 py-2 px-4 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
-        >
-          Ver detalle
-        </button>
-        {canCancel && (
-          <button
-            onClick={() => onCancel(reservation)}
-            className="flex-1 py-2 px-4 text-sm font-medium text-red-600 bg-red-50 rounded-lg hover:bg-red-100 transition-colors"
+    <article className="grid grid-cols-[1fr_85px_30px] items-center gap-2 border-b border-sp-line px-3 py-4 last:border-b-0 sm:grid-cols-[1fr_126px_34px] sm:gap-3.5 sm:px-[22px] sm:py-[19px]">
+      <button
+        type="button"
+        onClick={() => onViewDetails(reservation)}
+        aria-label={`Ver detalle de ${label}`}
+        className="flex min-w-0 items-center gap-2.5 rounded-[13px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sp-green sm:gap-3.5"
+      >
+        <DateIcon day={slot.day} dayNumber={slot.dayNumber} />
+        <div className="min-w-0">
+          <h2 className="mb-[5px] font-manrope text-xs font-bold text-sp-ink sm:text-sm">
+            {slot.court}
+          </h2>
+          <p className="text-[10px] leading-normal text-sp-muted sm:text-xs">
+            {slot.month} {slot.dayNumber}
+            <span className="mx-[5px] text-[#b7c0b9]">{'\u00b7'}</span>
+            {slot.time}
+          </p>
+          <span
+            className={`mt-1.5 inline-block rounded-full px-2 py-[3px] text-[9px] font-bold sm:text-[10px] ${badge.className}`}
           >
-            Cancelar
-          </button>
-        )}
+            {badge.label}
+          </span>
+        </div>
+      </button>
+
+      <div
+        className={`whitespace-nowrap text-right font-manrope text-xs font-bold sm:text-sm ${
+          cancelled ? 'text-[#a6b0a8] line-through' : ''
+        }`}
+      >
+        {money(reservation.price)}
+        <small className="mt-1 block font-dm text-[9px] font-medium text-[#8a968e] no-underline sm:text-[10px]">
+          1 hora
+        </small>
       </div>
-    </div>
+
+      {canCancel(reservation) ? (
+        <button
+          type="button"
+          onClick={() => onCancel(reservation)}
+          aria-label={`Cancelar reserva ${label}`}
+          title="Cancelar reserva"
+          className="grid h-[29px] w-[29px] place-items-center rounded-[9px] text-[19px] text-[#a6b0a8] hover:bg-[#fbefeb] hover:text-[#bb6652] sm:h-8 sm:w-8"
+        >
+          {'\u00d7'}
+        </button>
+      ) : (
+        <span aria-hidden="true" />
+      )}
+    </article>
   );
 };
 
-// Reservation detail modal component
-interface ReservationDetailModalProps {
+// ============================================
+// Detail modal
+// ============================================
+
+const DetailLine: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="flex items-start justify-between gap-4 border-b border-sp-line py-2.5 text-[13px] last:border-b-0">
+    <span className="text-[#647168]">{label}</span>
+    <span className="text-right font-semibold text-sp-ink">{children}</span>
+  </div>
+);
+
+interface DetailModalProps {
   reservation: Reservation | null;
-  isOpen: boolean;
   onClose: () => void;
+  onUploadComprobante: (reservation: Reservation) => void;
 }
 
-const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
+const ReservationDetailModal: React.FC<DetailModalProps> = ({
   reservation,
-  isOpen,
   onClose,
+  onUploadComprobante,
 }) => {
+  const [comprobantes, setComprobantes] = useState<PaymentComprobante[]>([]);
+  const reservationId = reservation?.id;
+
+  // Comprobantes already sent for this reservation
+  useEffect(() => {
+    setComprobantes([]);
+    if (!reservationId) return;
+    let active = true;
+    getComprobantesByReservation([reservationId])
+      .then((byReservation) => active && setComprobantes(byReservation[reservationId] ?? []))
+      .catch((error) => console.error('Error loading comprobantes:', error));
+    return () => {
+      active = false;
+    };
+  }, [reservationId]);
+
   if (!reservation) return null;
 
-  const courtName = reservation.court_id === 1 ? 'Cancha 1' : 'Cancha 2';
-  const dateObj = new Date(reservation.date + 'T00:00:00');
-  const dayName = getDayName(dateObj);
-  const formattedDate = `${dayName.charAt(0).toUpperCase() + dayName.slice(1)} ${formatDateToDD_MM_AAAA(reservation.date)}`;
-
-  const getStatusLabel = () => {
-    switch (reservation.status) {
-      case ReservationStatus.CONFIRMED: return 'Confirmado';
-      case ReservationStatus.PENDING_CONFIRMATION: return 'Pendiente de pago';
-      case ReservationStatus.REJECTED: return 'Cancelado';
-      case ReservationStatus.PAID: return 'Pagado';
-      default: return reservation.status;
-    }
-  };
-
-  const getPaymentStatusLabel = () => {
-    switch (reservation.payment_status) {
-      case PaymentStatus.PAID: return 'Pagado';
-      case PaymentStatus.VOUCHER_RECEIVED: return 'Voucher recibido';
-      case PaymentStatus.REJECTED: return 'Pago rechazado';
-      case PaymentStatus.REFUNDED: return 'Reembolsado';
-      default: return 'Pendiente de pago';
-    }
-  };
+  const slot = describeSlot(reservation.date, reservation.start_hour, reservation.court_id);
+  const badge = getStatusBadge(reservation);
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Detalle de Reserva"
-      size="md"
-    >
-      <div className="space-y-4">
-        {/* Court */}
-        <div className="flex items-center gap-3 pb-3 border-b border-gray-100">
-          <div className="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              className="w-6 h-6 text-green-600"
-            >
-              <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z" />
-              <path d="M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z" />
-            </svg>
-          </div>
-          <div>
-            <h3 className="text-lg font-semibold text-gray-900">{courtName}</h3>
-            <p className="text-sm text-gray-500">Cancha de tenis</p>
+    <Modal isOpen onClose={onClose} title="Detalle de la reserva" size="md">
+      <div className="font-dm text-sp-ink">
+        <div className="mb-3 flex items-center gap-3.5 border-b border-sp-line pb-4">
+          <DateIcon day={slot.day} dayNumber={slot.dayNumber} large />
+          <div className="min-w-0">
+            <h3 className="mb-1 font-manrope text-base font-bold">{slot.court}</h3>
+            <p className="text-xs text-sp-muted">
+              {slot.month} {slot.dayNumber}
+              <span className="mx-[5px] text-[#b7c0b9]">{'\u00b7'}</span>
+              {slot.time}
+            </p>
+            <span className={`mt-1.5 inline-block rounded-full px-2 py-[3px] text-[10px] font-bold ${badge.className}`}>
+              {badge.label}
+            </span>
           </div>
         </div>
 
-        {/* Date and time */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-gray-500 w-24">Fecha:</span>
-            <span className="text-gray-900">{formattedDate}</span>
-          </div>
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-gray-500 w-24">Hora:</span>
-            <span className="text-gray-900">{formatTimeSlotRange(reservation.start_hour)}</span>
-          </div>
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-gray-500 w-24">Precio:</span>
-            <span className="font-semibold text-green-600">{formatPriceToPEN(reservation.price)}</span>
-          </div>
-        </div>
+        <DetailLine label="Estado">{getStatusLabel(reservation)}</DetailLine>
+        <DetailLine label="Pago">{getPaymentLabel(reservation)}</DetailLine>
+        <DetailLine label="Precio">
+          <span className="font-manrope">{money(reservation.price)}</span>
+        </DetailLine>
+        <DetailLine label="Nombre del tenista">{reservation.customer_name}</DetailLine>
+        <DetailLine label={'N\u00famero de WhatsApp'}>{reservation.customer_phone}</DetailLine>
+        {reservation.status === ReservationStatus.REJECTED && reservation.rejection_reason && (
+          <DetailLine label="Motivo">{reservation.rejection_reason}</DetailLine>
+        )}
+        {reservation.status === ReservationStatus.CONFIRMED &&
+          reservation.payment_status === PaymentStatus.REJECTED &&
+          reservation.rejection_reason && (
+            <DetailLine label="Motivo del rechazo">{reservation.rejection_reason}</DetailLine>
+          )}
 
-        {/* Status */}
-        <div className="bg-gray-50 rounded-lg p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-gray-500">Estado:</span>
-            <span className="text-sm font-medium text-gray-900">{getStatusLabel()}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-gray-500">Pago:</span>
-            <span className="text-sm font-medium text-gray-900">{getPaymentStatusLabel()}</span>
-          </div>
-        </div>
-
-        {/* Customer info */}
-        <div className="border-t border-gray-100 pt-3">
-          <h4 className="text-sm font-medium text-gray-700 mb-2">Datos del cliente</h4>
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-gray-500 w-20">Nombre:</span>
-              <span className="text-gray-900">{reservation.customer_name}</span>
-            </div>
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-gray-500 w-20">Teléfono:</span>
-              <span className="text-gray-900">{reservation.customer_phone}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Voucher image if available */}
-        {reservation.voucher_url && (
-          <div className="border-t border-gray-100 pt-3">
-            <h4 className="text-sm font-medium text-gray-700 mb-2">Voucher de pago</h4>
-            <a
-              href={reservation.voucher_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 text-sm text-green-600 hover:text-green-700"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-              Ver voucher
-            </a>
+        {comprobantes.length > 0 && (
+          <div className="mt-3">
+            <p className="mb-2 text-[13px] text-[#647168]">Comprobantes enviados</p>
+            <ComprobanteGallery comprobantes={comprobantes} thumbClassName="h-16 w-16" />
           </div>
         )}
 
-        {/* Created date */}
-        <div className="text-xs text-gray-400 pt-2 border-t border-gray-100">
-          Reserva creada el {formatDateToDD_MM_AAAA(reservation.created_at)}
-        </div>
+        {comprobantes.length === 0 && reservation.voucher_url && (
+          <a
+            href={reservation.voucher_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex items-center gap-2 text-[13px] font-semibold text-sp-green hover:underline"
+          >
+            Ver comprobante {'\u2192'}
+          </a>
+        )}
+
+        {reservation.status === ReservationStatus.PENDING_CONFIRMATION && (
+          <p className="mt-3 rounded-lg bg-[#fdf3dc] px-3 py-2 text-xs text-[#8a6416]">
+            El administrador revisar&aacute; tu solicitud. Cuando la confirme podr&aacute;s subir tu
+            comprobante de pago.
+          </p>
+        )}
+
+        {canUploadComprobante(reservation) && (
+          <button
+            type="button"
+            onClick={() => onUploadComprobante(reservation)}
+            className={`${BTN_PRIMARY} mt-4 w-full`}
+          >
+            Subir comprobante
+          </button>
+        )}
+
+        <p className="mt-4 text-[10px] text-[#929d95]">
+          Reserva creada el {new Date(reservation.created_at).toLocaleDateString('es-PE')}
+        </p>
       </div>
     </Modal>
   );
 };
 
-// Cancel confirmation modal component
-interface CancelConfirmationModalProps {
+// ============================================
+// Cancel confirmation modal
+// ============================================
+
+interface CancelModalProps {
   reservation: Reservation | null;
-  isOpen: boolean;
   onClose: () => void;
   onConfirm: () => void;
   isCancelling: boolean;
 }
 
-const CancelConfirmationModal: React.FC<CancelConfirmationModalProps> = ({
+const CancelConfirmationModal: React.FC<CancelModalProps> = ({
   reservation,
-  isOpen,
   onClose,
   onConfirm,
   isCancelling,
 }) => {
   if (!reservation) return null;
 
+  const slot = describeSlot(reservation.date, reservation.start_hour, reservation.court_id);
+
   return (
     <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Cancelar Reserva"
+      isOpen
+      onClose={isCancelling ? () => {} : onClose}
+      title="Cancelar reserva"
       size="sm"
       footer={
-        <div className="flex gap-3">
-          <button
-            onClick={onClose}
-            disabled={isCancelling}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
-          >
+        <div className="flex w-full gap-3">
+          <button type="button" onClick={onClose} disabled={isCancelling} className={`${BTN_SECONDARY} flex-1`}>
             No, mantener
           </button>
           <button
+            type="button"
             onClick={onConfirm}
             disabled={isCancelling}
-            className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50 flex items-center gap-2"
+            className={`${BTN_BASE} flex-1 border-[#bb6652] bg-[#bb6652] text-white hover:bg-[#a8503e]`}
           >
-            {isCancelling ? (
-              <>
-                <Spinner size="sm" className="text-white" />
-                Cancelando...
-              </>
-            ) : (
-              'Sí, cancelar'
-            )}
+            {isCancelling ? 'Cancelando...' : 'S\u00ed, cancelar'}
           </button>
         </div>
       }
     >
-      <div className="text-center">
-        <div className="w-12 h-12 mx-auto mb-4 rounded-full bg-red-100 flex items-center justify-center">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            className="w-6 h-6 text-red-600"
-          >
-            <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25zM12.75 6a.75.75 0 00-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 000-1.5h-3.75V6z" clipRule="evenodd" />
-          </svg>
+      <div className="text-center font-dm">
+        <div className="mx-auto mb-4 flex justify-center">
+          <DateIcon day={slot.day} dayNumber={slot.dayNumber} large />
         </div>
-        <p className="text-gray-700 mb-2">
-          ¿Estás seguro de que deseas cancelar esta reserva?
+        <p className="mb-2 text-sm text-sp-ink">
+          {'\u00bfSeguro que quieres cancelar esta reserva?'}
         </p>
-        <p className="text-sm text-gray-500">
-          {new Date(reservation.date + 'T00:00:00').toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' })} - {formatTimeSlotRange(reservation.start_hour)}
+        <p className="text-xs text-sp-muted">
+          {slot.court}
+          <span className="mx-[5px] text-[#b7c0b9]">{'\u00b7'}</span>
+          {slot.month} {slot.dayNumber}
+          <span className="mx-[5px] text-[#b7c0b9]">{'\u00b7'}</span>
+          {slot.time}
         </p>
+        <p className="mt-3 text-[11px] text-[#8a968e]">El horario quedará libre para otras personas.</p>
       </div>
     </Modal>
   );
 };
 
-// Skeleton for reservation card
-const ReservationCardSkeleton: React.FC = () => (
-  <Card className="p-4">
-    <div className="flex items-start justify-between mb-3">
-      <div className="flex items-center gap-3">
-        <Skeleton variant="circular" width={40} height={40} />
-        <div>
-          <Skeleton width={80} height={16} className="mb-1" />
-          <Skeleton width={60} height={12} />
+// ============================================
+// Loading skeleton
+// ============================================
+
+const PageSkeleton: React.FC = () => (
+  <div role="status" aria-label="Cargando tus reservas">
+    <Skeleton width={90} height={12} className="mb-3" />
+    <Skeleton width={220} height={34} className="mb-2" />
+    <Skeleton width={280} height={14} className="mb-6" />
+    <div className="mb-4 flex gap-2">
+      {FILTER_TABS.map((tab) => (
+        <Skeleton key={tab.key} variant="rectangular" width={96} height={38} className="rounded-full" />
+      ))}
+    </div>
+    <div className="overflow-hidden rounded-[17px] border border-[#edf0eb] bg-white sm:rounded-[20px]">
+      {[1, 2, 3].map((i) => (
+        <div key={i} className="flex items-center gap-3.5 border-b border-sp-line px-4 py-[19px] last:border-b-0">
+          <Skeleton variant="rectangular" width={45} height={48} className="rounded-[13px]" />
+          <div className="flex-1">
+            <Skeleton width={90} height={14} className="mb-2" />
+            <Skeleton width={150} height={12} />
+          </div>
+          <Skeleton width={60} height={16} />
         </div>
-      </div>
-      <Skeleton variant="rectangular" width={80} height={24} className="rounded-full" />
+      ))}
     </div>
-    <div className="flex items-center gap-2 mb-3">
-      <Skeleton width={20} height={16} />
-      <Skeleton width={140} height={14} />
-    </div>
-    <div className="flex items-center justify-between mb-4">
-      <Skeleton width={60} height={20} />
-      <Skeleton variant="rectangular" width={80} height={20} className="rounded-full" />
-    </div>
-    <div className="flex gap-2">
-      <Skeleton variant="rectangular" width="50%" height={36} className="rounded-lg" />
-      <Skeleton variant="rectangular" width="50%" height={36} className="rounded-lg" />
-    </div>
-  </Card>
+  </div>
 );
 
-// Main MyReservationsPage component
+// ============================================
+// Page
+// ============================================
+
 const MyReservationsPage: React.FC = () => {
-  const {
-    reservations,
-    upcomingReservations,
-    pastReservations,
-    loading,
-    error,
-    refresh,
-    upcomingCount,
-    pastCount,
-  } = useUserReservations({ enableRealtime: true });
+  const { reservations, loading, error, refresh } = useUserReservations({ enableRealtime: true });
+  const { user } = useAuth();
 
   const [filter, setFilter] = useState<ReservationFilter>('upcoming');
   const [selectedReservation, setSelectedReservation] = useState<Reservation | null>(null);
-  const [cancelReservation, setCancelReservation] = useState<Reservation | null>(null);
+  const [reservationToCancel, setReservationToCancel] = useState<Reservation | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelSuccess, setCancelSuccess] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadInitialIds, setUploadInitialIds] = useState<string[]>([]);
+  const [uploadSuccess, setUploadSuccess] = useState(false);
 
-  // Cancel reservation
+  const openUpload = (initialIds: string[]) => {
+    setSelectedReservation(null);
+    setUploadSuccess(false);
+    setUploadInitialIds(initialIds);
+    setUploadOpen(true);
+  };
+
+  // Cancel (runs through the API: clients cannot UPDATE reservations directly)
   const handleCancelReservation = useCallback(async () => {
-    if (!cancelReservation) return;
+    if (!reservationToCancel) return;
 
     setIsCancelling(true);
+    setCancelError(null);
+    setCancelSuccess(false);
     try {
-      const { error: updateError } = await supabase
-        .from('reservations')
-        .update({
-          status: 'cancelled' as ReservationStatus,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', cancelReservation.id);
+      const result = await cancelReservationApi(reservationToCancel.id);
 
-      if (updateError) {
-        throw new Error(updateError.message);
+      if (!result.success) {
+        setCancelError(result.message || 'No se pudo cancelar la reserva. Intenta de nuevo.');
+        return;
       }
 
       setCancelSuccess(true);
-      setCancelReservation(null);
       await refresh();
     } catch (err) {
       console.error('Error canceling reservation:', err);
+      setCancelError('No se pudo cancelar la reserva. Intenta de nuevo.');
     } finally {
       setIsCancelling(false);
+      setReservationToCancel(null);
     }
-  }, [cancelReservation, refresh]);
+  }, [reservationToCancel, refresh]);
 
-  // Get filtered reservations based on current filter
-  const filteredReservations = React.useMemo(() => {
-    switch (filter) {
-      case 'upcoming':
-        return upcomingReservations;
-      case 'past':
-        return pastReservations;
-      case 'cancelled':
-        return reservations.filter(
-          (r) => r.status === ReservationStatus.REJECTED
-        );
-      case 'all':
-      default:
-        return reservations;
-    }
-  }, [reservations, upcomingReservations, pastReservations, filter]);
-
-  // Get counts for filter tabs
-  const counts = React.useMemo(() => {
+  // Buckets. Cancelled reservations only live in their own tab.
+  const buckets = useMemo(() => {
+    const active = reservations.filter((r) => !isCancelled(r));
     return {
-      all: reservations.length,
-      upcoming: upcomingCount,
-      past: pastCount,
-      cancelled: reservations.filter(
-        (r) => r.status === ReservationStatus.REJECTED
-      ).length,
+      upcoming: active.filter((r) => !isSlotInPast(r.date, r.start_hour)).sort(byDateAsc),
+      past: active.filter((r) => isSlotInPast(r.date, r.start_hour)).sort(byDateDesc),
+      cancelled: reservations.filter(isCancelled).sort(byDateDesc),
     };
-  }, [reservations, upcomingCount, pastCount]);
+  }, [reservations]);
 
-  // Filter tab configuration
-  const filterTabs: { key: ReservationFilter; label: string }[] = [
-    { key: 'upcoming', label: 'Próximas' },
-    { key: 'past', label: 'Pasadas' },
-    { key: 'cancelled', label: 'Canceladas' },
-  ];
+  // Confirmed by the administrator and still unpaid: the client can send comprobantes
+  const payable = useMemo(
+    () =>
+      reservations
+        .filter((r) => !isCancelled(r) && canUploadComprobante(r))
+        .sort(byDateAsc),
+    [reservations]
+  );
+  const unpaidCount = useMemo(
+    () => reservations.filter((r) => !isCancelled(r) && needsComprobante(r)).length,
+    [reservations]
+  );
 
-  // Empty state messages based on filter
-  const getEmptyStateConfig = () => {
-    switch (filter) {
-      case 'upcoming':
-        return {
-          icon: '📅',
-          title: 'Sin reservas próximas',
-          description: 'Aún no tienes reservas programadas. ¡Reserva tu cancha ahora!',
-          actionLabel: 'Reservar Cancha',
-        };
-      case 'past':
-        return {
-          icon: '📋',
-          title: 'Sin reservas pasadas',
-          description: 'No tienes historial de reservas completadas.',
-          actionLabel: undefined,
-        };
-      case 'cancelled':
-        return {
-          icon: '🚫',
-          title: 'Sin reservas canceladas',
-          description: 'No tienes reservas canceladas.',
-          actionLabel: undefined,
-        };
-      case 'all':
-      default:
-        return {
-          icon: '📋',
-          title: 'Sin reservas',
-          description: 'Aún no tienes ninguna reserva. ¡Reserva tu cancha ahora!',
-          actionLabel: 'Reservar Cancha',
-        };
-    }
-  };
-
-  // Loading skeleton
-  if (loading) {
-    return (
-      <div className="container-responsive py-4">
-        <div className="flex items-center justify-between mb-4">
-          <Skeleton width={150} height={32} />
-          <Skeleton variant="rectangular" width={120} height={36} className="rounded-lg" />
-        </div>
-        <div className="flex gap-2 mb-4">
-          {filterTabs.map((tab) => (
-            <Skeleton
-              key={tab.key}
-              variant="rectangular"
-              width={80}
-              height={36}
-              className="rounded-lg"
-            />
-          ))}
-        </div>
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <ReservationCardSkeleton key={i} />
-          ))}
-        </div>
-      </div>
-    );
-  }
+  const visible = buckets[filter];
+  const total = useMemo(() => visible.reduce((sum, r) => sum + r.price, 0), [visible]);
+  const empty = EMPTY_STATES[filter];
 
   return (
-    <div className="container-responsive py-4">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-2xl font-bold text-gray-900">Mis Reservas</h1>
-        <Link
-          to="/calendar"
-          className="flex items-center gap-1 px-3 py-2 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          Nueva Reserva
-        </Link>
+    <div className="font-dm text-sp-ink">
+      <div className="mx-auto max-w-[1120px] px-3.5 pb-[34px] pt-6 sm:px-[34px] sm:pb-[54px] sm:pt-8">
+        <section className="mx-auto max-w-[810px]">
+          <Link to="/" className={BACK_LINK}>
+            {'\u2190'} <span>Volver a la agenda</span>
+          </Link>
+
+          {loading ? (
+            <PageSkeleton />
+          ) : (
+            <>
+              <div className="mb-2.5 text-[10px] font-bold uppercase tracking-[1.7px] text-sp-green">
+                Tus turnos
+              </div>
+              <div className="mb-[18px] flex items-start justify-between gap-2 sm:mb-[23px] sm:items-end">
+                <div>
+                  <h1 className="mb-1.5 font-manrope text-[27px] font-extrabold tracking-[-1.2px] text-sp-ink sm:text-[31px]">
+                    Mis reservas
+                  </h1>
+                  <p className="max-w-[260px] text-xs leading-normal text-sp-muted sm:max-w-none sm:text-sm">
+                    Revisa tus horarios, consulta su estado o canc&eacute;lalos.
+                  </p>
+                </div>
+                <span className="mt-[3px] whitespace-nowrap rounded-full bg-[#eaf2e9] px-[9px] py-[7px] text-[10px] font-bold text-[#426a50] sm:px-3 sm:py-2 sm:text-[11px]">
+                  {turnos(visible.length)}
+                </span>
+              </div>
+
+              {error && (
+                <Alert type="error" title="No pudimos cargar tus reservas" className="mb-4">
+                  {error}
+                </Alert>
+              )}
+
+              {cancelError && (
+                <Alert
+                  type="error"
+                  title="No se pudo cancelar"
+                  onDismiss={() => setCancelError(null)}
+                  dismissible
+                  className="mb-4"
+                >
+                  {cancelError}
+                </Alert>
+              )}
+
+              {cancelSuccess && (
+                <Alert
+                  type="success"
+                  title="Reserva cancelada"
+                  onDismiss={() => setCancelSuccess(false)}
+                  dismissible
+                  className="mb-4"
+                >
+                  Tu reserva fue cancelada y el horario qued&oacute; libre.
+                </Alert>
+              )}
+
+              {uploadSuccess && (
+                <Alert
+                  type="success"
+                  title="Comprobante enviado"
+                  onDismiss={() => setUploadSuccess(false)}
+                  dismissible
+                  className="mb-4"
+                >
+                  El administrador revisar&aacute; tu pago y te confirmar&aacute; por aqu&iacute;.
+                </Alert>
+              )}
+
+              {user && unpaidCount > 0 && (
+                <div className="mb-4 flex flex-col gap-3 rounded-[17px] border border-[#cfe5d3] bg-[#f1f8f1] p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <strong className="block font-manrope text-sm font-bold text-sp-ink">
+                      {unpaidCount === 1
+                        ? 'Tienes 1 reserva confirmada por pagar'
+                        : `Tienes ${unpaidCount} reservas confirmadas por pagar`}
+                    </strong>
+                    <span className="text-xs text-sp-muted">
+                      Sube tu comprobante: puedes enviar uno o varios e indicar a qu&eacute; reservas
+                      corresponde cada uno.
+                    </span>
+                  </div>
+                  <button type="button" className={`${BTN_PRIMARY} sm:min-w-[190px]`} onClick={() => openUpload([])}>
+                    Subir comprobante
+                  </button>
+                </div>
+              )}
+
+              <div role="tablist" aria-label="Filtrar reservas" className="mb-4 flex gap-2 overflow-x-auto pb-1">
+                {FILTER_TABS.map((tab) => {
+                  const selected = filter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      id={`tab-${tab.key}`}
+                      aria-selected={selected}
+                      aria-controls="reservations-panel"
+                      onClick={() => setFilter(tab.key)}
+                      className={`whitespace-nowrap rounded-full border px-4 py-2 font-manrope text-xs font-bold transition-colors ${
+                        selected
+                          ? 'border-sp-green bg-sp-green text-white'
+                          : 'border-[#dce4dc] bg-white text-[#526258] hover:border-[#9eb4a2]'
+                      }`}
+                    >
+                      {tab.label} ({buckets[tab.key].length})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <section
+                id="reservations-panel"
+                role="tabpanel"
+                aria-labelledby={`tab-${filter}`}
+                className="overflow-hidden rounded-[17px] border border-[#edf0eb] bg-white shadow-[0_8px_24px_#22362408] sm:rounded-[20px]"
+              >
+                <div className="grid grid-cols-[1fr_85px_30px] gap-2 border-b border-sp-line bg-[#fafbf8] px-[13px] py-3 text-[9px] font-bold uppercase tracking-[1.1px] text-[#8a968e] sm:grid-cols-[1fr_126px_34px] sm:gap-3.5 sm:px-[22px] sm:py-3.5 sm:text-[10px]">
+                  <span>Cancha y horario</span>
+                  <span className="text-right">Precio</span>
+                  <span />
+                </div>
+
+                {visible.length === 0 ? (
+                  <div className="px-5 py-[42px] text-center text-sp-muted">
+                    <strong className="mb-1.5 block font-manrope text-[15px] font-bold text-sp-ink">
+                      {empty.title}
+                    </strong>
+                    {empty.text}
+                    {filter === 'upcoming' && (
+                      <div className="mt-5">
+                        <Link to="/" className={`${BTN_PRIMARY} px-6`}>
+                          Reservar una cancha {'\u2192'}
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  visible.map((reservation) => (
+                    <ReservationRow
+                      key={reservation.id}
+                      reservation={reservation}
+                      onViewDetails={setSelectedReservation}
+                      onCancel={setReservationToCancel}
+                    />
+                  ))
+                )}
+
+                <div className="flex items-center justify-between border-t border-sp-line bg-[#fbfcfa] px-3.5 py-[17px] sm:px-[22px] sm:py-5">
+                  <div className="text-xs text-[#647168] sm:text-[13px]">
+                    {filter === 'cancelled' ? 'Total cancelado' : 'Total de las reservas'}
+                    <small className="mt-1 block text-[10px] text-[#929d95]">{turnos(visible.length)}</small>
+                  </div>
+                  <div className="text-right">
+                    <small className="mb-[3px] block text-[10px] uppercase tracking-[1px] text-[#7c8980]">
+                      Total
+                    </small>
+                    <strong className="font-manrope text-[22px] font-extrabold tracking-[-0.5px] sm:text-2xl">
+                      {money(total)}
+                    </strong>
+                  </div>
+                </div>
+              </section>
+
+              <div className="mt-5 flex justify-between gap-[9px] sm:gap-3">
+                <button type="button" onClick={() => void refresh()} className={`${BTN_SECONDARY} min-w-[115px]`}>
+                  Actualizar
+                </button>
+                <Link to="/" className={`${BTN_PRIMARY} flex-1 sm:min-w-[210px] sm:flex-none`}>
+                  Nueva reserva &nbsp;{'\u2192'}
+                </Link>
+              </div>
+
+              <p className="mt-[26px] flex items-center justify-center gap-[7px] text-[9px] text-[#8a968e] sm:mt-4 sm:text-[10px]">
+                <span aria-hidden="true">{'\u2667'}</span> &nbsp;
+                {'Tus reservas se actualizan solas cuando cambian.'}
+              </p>
+            </>
+          )}
+        </section>
       </div>
 
-      {/* Error alert */}
-      {error && (
-        <Alert
-          type="error"
-          title="Error"
-          className="mb-4"
-        >
-          {error}
-        </Alert>
-      )}
-
-      {/* Success alert for cancellation */}
-      {cancelSuccess && (
-        <Alert
-          type="success"
-          title="Reserva cancelada"
-          onDismiss={() => setCancelSuccess(false)}
-          dismissible
-          className="mb-4"
-        >
-          Tu reserva ha sido cancelada exitosamente.
-        </Alert>
-      )}
-
-      {/* Filter tabs */}
-      <div className="flex gap-2 mb-4 overflow-x-auto pb-1">
-        {filterTabs.map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setFilter(tab.key)}
-            className={`
-              flex-1 py-2 px-4 rounded-lg font-medium text-sm whitespace-nowrap transition-colors
-              ${filter === tab.key
-                ? 'bg-green-600 text-white'
-                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }
-            `}
-          >
-            {tab.label} ({counts[tab.key]})
-          </button>
-        ))}
-      </div>
-
-      {/* Content */}
-      {filteredReservations.length === 0 ? (
-        <EmptyState
-          icon={getEmptyStateConfig().icon}
-          title={getEmptyStateConfig().title}
-          description={getEmptyStateConfig().description}
-          actionLabel={getEmptyStateConfig().actionLabel}
-          onAction={
-            getEmptyStateConfig().actionLabel
-              ? () => {}
-              : undefined
-          }
-        />
-      ) : (
-        <>
-          {/* Pull to refresh hint */}
-          <p className="text-center text-xs text-gray-400 mb-4">
-            Desliza hacia abajo para actualizar
-          </p>
-
-          {/* Reservations list */}
-          <div className="space-y-3">
-            {filteredReservations.map((reservation) => (
-              <ReservationCard
-                key={reservation.id}
-                reservation={reservation}
-                onViewDetails={setSelectedReservation}
-                onCancel={setCancelReservation}
-              />
-            ))}
-          </div>
-        </>
-      )}
-
-      {/* Reservation detail modal */}
       <ReservationDetailModal
         reservation={selectedReservation}
-        isOpen={!!selectedReservation}
         onClose={() => setSelectedReservation(null)}
+        onUploadComprobante={(reservation) => openUpload([reservation.id])}
       />
 
-      {/* Cancel confirmation modal */}
+      {user && (
+        <UploadComprobanteModal
+          isOpen={uploadOpen}
+          onClose={() => setUploadOpen(false)}
+          userId={user.id}
+          reservations={payable}
+          initialSelectedIds={uploadInitialIds}
+          onUploaded={() => {
+            setUploadSuccess(true);
+            void refresh();
+          }}
+        />
+      )}
+
       <CancelConfirmationModal
-        reservation={cancelReservation}
-        isOpen={!!cancelReservation}
-        onClose={() => setCancelReservation(null)}
+        reservation={reservationToCancel}
+        onClose={() => setReservationToCancel(null)}
         onConfirm={handleCancelReservation}
         isCancelling={isCancelling}
       />

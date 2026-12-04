@@ -1,14 +1,19 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import { PaymentStatus } from '@/types';
+import { PaymentStatus, ReservationStatus } from '@/types';
 import { formatPriceToPEN } from '@/lib/currencyUtils';
-import { format, subDays } from 'date-fns';
+import { addDays, format, subDays } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Button, Modal, Card, Alert } from '@/components';
 import { Skeleton } from '@/components';
-import { confirmPayment, rejectPayment } from '@/api/reservation';
+import { confirmPayment, rejectPayment, rejectComprobante } from '@/api/reservation';
+import { getComprobantesByReservation, type PaymentComprobante } from '@/api/comprobantes';
+import ComprobanteGallery from '@/components/common/ComprobanteGallery';
 import { getCurrentAdminUser } from '@/api/auditLog';
 import type { Reservation } from '@/types';
+import WhatsAppButton from '@/components/common/WhatsAppButton';
+import { createReservationContactMessage } from '@/lib/whatsappUtils';
+import { formatDateToDD_MM_AAAA, parseLocalDate } from '@/lib/dateUtils';
 
 interface PaymentManagementProps {
   onRefresh?: () => void;
@@ -30,11 +35,17 @@ const PAYMENT_METHODS: PaymentMethod[] = [
 
 const STATUS_LABELS: Record<PaymentStatus, { label: string; color: string }> = {
   [PaymentStatus.PENDING]: { label: 'Pendiente', color: 'bg-gray-100 text-gray-700' },
-  [PaymentStatus.VOUCHER_RECEIVED]: { label: 'Voucher Recibido', color: 'bg-blue-100 text-blue-700' },
+  [PaymentStatus.VOUCHER_RECEIVED]: { label: 'Comprobante Recibido', color: 'bg-blue-100 text-blue-700' },
   [PaymentStatus.PAID]: { label: 'Pagado', color: 'bg-green-100 text-green-700' },
   [PaymentStatus.REJECTED]: { label: 'Rechazado', color: 'bg-red-100 text-red-700' },
   [PaymentStatus.REFUNDED]: { label: 'Reintegrado', color: 'bg-orange-100 text-orange-700' },
 };
+
+// A cancelled reservation keeps its old payment status; show that it is cancelled instead
+const getPaymentBadge = (r: Reservation): { label: string; color: string } =>
+  r.status === ReservationStatus.REJECTED
+    ? { label: 'Reserva cancelada', color: 'bg-red-100 text-red-700' }
+    : STATUS_LABELS[r.payment_status];
 
 // Loading skeleton for table rows
 const TableRowSkeleton: React.FC = () => (
@@ -81,6 +92,10 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectingId, setRejectingId] = useState<string | null>(null);
+  // 'comprobante': only the comprobante is rejected and the client can upload another.
+  // 'reservation': the unpaid reservation is cancelled.
+  const [rejectMode, setRejectMode] = useState<'comprobante' | 'reservation'>('reservation');
+  const [comprobantes, setComprobantes] = useState<Record<string, PaymentComprobante[]>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
 
@@ -90,7 +105,8 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
   const [dateRange, setDateRange] = useState<{ start: string; end: string }>({
     start: format(subDays(new Date(), 30), 'yyyy-MM-dd'),
-    end: format(new Date(), 'yyyy-MM-dd'),
+    // Clients book up to 60 days ahead, and those reservations are paid before they are played
+    end: format(addDays(new Date(), 60), 'yyyy-MM-dd'),
   });
 
   const fetchPayments = useCallback(async () => {
@@ -100,12 +116,26 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       const { data, error: fetchError } = await supabase
         .from('reservations')
         .select('*')
-        .gte('date', dateRange.start)
-        .lte('date', dateRange.end)
+        // Payment only starts after the administrator confirmed the reservation
+        .neq('status', 'pending_confirmation')
+        // The date range, plus every comprobante still waiting for review whatever its date:
+        // they are what the number next to "Pagos" in the menu counts
+        .or(
+          `and(date.gte.${dateRange.start},date.lte.${dateRange.end}),and(status.eq.confirmed,payment_status.eq.voucher_received)`
+        )
         .order('created_at', { ascending: false });
 
       if (fetchError) throw new Error(fetchError.message);
-      setReservations((data ?? []) as Reservation[]);
+      const rows = (data ?? []) as Reservation[];
+      setReservations(rows);
+
+      // Comprobantes uploaded by the clients (a failure here must not hide the payments)
+      try {
+        setComprobantes(await getComprobantesByReservation(rows.map((r) => r.id)));
+      } catch (comprobanteError) {
+        console.error('Error loading comprobantes:', comprobanteError);
+        setComprobantes({});
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al cargar pagos');
     } finally {
@@ -130,7 +160,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       const matchesStatus =
         statusFilter === 'all' || reservation.payment_status === statusFilter;
 
-      // Filter by payment method (inferred from voucher or notes)
+      // Filter by payment method (inferred from comprobante or notes)
       const matchesMethod =
         paymentMethodFilter === 'all' ||
         inferPaymentMethod(reservation) === paymentMethodFilter;
@@ -143,8 +173,11 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   const stats = useMemo(() => {
     const today = format(new Date(), 'yyyy-MM-dd');
     const todayPayments = reservations.filter((r) => r.date === today && r.payment_status === PaymentStatus.PAID);
+    // Same rule as the number next to "Pagos" in the menu
     const pendingConfirmations = reservations.filter(
-      (r) => r.payment_status === PaymentStatus.VOUCHER_RECEIVED
+      (r) =>
+        r.status === ReservationStatus.CONFIRMED &&
+        r.payment_status === PaymentStatus.VOUCHER_RECEIVED
     );
 
     return {
@@ -158,7 +191,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
 
   const inferPaymentMethod = (_reservation: Reservation): string => {
     // In a real implementation, you might have a payment_method field
-    // For now, we infer from voucher URL patterns or return 'unknown'
+    // For now, we return 'unknown'
     return 'unknown';
   };
 
@@ -217,8 +250,9 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
     }
   };
 
-  const openRejectModal = (reservationId: string) => {
+  const openRejectModal = (reservationId: string, mode: 'comprobante' | 'reservation') => {
     setRejectingId(reservationId);
+    setRejectMode(mode);
     setRejectReason('');
     setRejectModalOpen(true);
   };
@@ -231,7 +265,10 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
 
     try {
       // Use the API function with audit logging
-      const result = await rejectPayment(rejectingId, rejectReason);
+      const result =
+        rejectMode === 'comprobante'
+          ? await rejectComprobante(rejectingId, rejectReason)
+          : await rejectPayment(rejectingId, rejectReason);
 
       if (!result.success) {
         throw new Error(result.error || 'Error al rechazar el pago');
@@ -265,7 +302,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       r.date,
       formatTime(r.start_hour),
       r.price.toFixed(2),
-      STATUS_LABELS[r.payment_status].label,
+      getPaymentBadge(r).label,
       PAYMENT_METHODS.find((m) => m.id === inferPaymentMethod(r))?.label || 'No especificado',
       format(new Date(r.created_at), 'yyyy-MM-dd HH:mm:ss'),
     ]);
@@ -376,9 +413,9 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
           color="green"
         />
         <StatCard
-          title="Pendientes de Confirmar"
+          title="Comprobantes por revisar"
           value={stats.pendingConfirmations.toString()}
-          subtitle={`${filteredReservations.filter((r) => r.payment_status === PaymentStatus.PENDING).length} sin voucher`}
+          subtitle={`${filteredReservations.filter((r) => r.payment_status === PaymentStatus.PENDING).length} sin comprobante`}
           color="yellow"
         />
         <StatCard
@@ -430,7 +467,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
             >
               <option value="all">Todos los estados</option>
               <option value="pending">Pendiente</option>
-              <option value="voucher_received">Voucher Recibido</option>
+              <option value="voucher_received">Comprobante Recibido</option>
               <option value="paid">Pagado</option>
               <option value="rejected">Rechazado</option>
             </select>
@@ -530,11 +567,22 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                     <td className="px-4 py-4">
                       <div className="text-sm font-medium text-gray-900">{reservation.customer_name}</div>
                       <div className="text-sm text-gray-500">{reservation.customer_phone}</div>
+                      <WhatsAppButton
+                        className="mt-1"
+                        phone={reservation.customer_phone}
+                        recipientName={reservation.customer_name}
+                        message={createReservationContactMessage(
+                          reservation.customer_name,
+                          getCourtName(reservation.court_id),
+                          formatDateToDD_MM_AAAA(reservation.date),
+                          reservation.start_hour
+                        )}
+                      />
                     </td>
                     <td className="px-4 py-4">
                       <div className="text-sm text-gray-900">{getCourtName(reservation.court_id)}</div>
                       <div className="text-sm text-gray-500">
-                        {format(new Date(reservation.date), "d 'de' MMMM", { locale: es })} - {formatTime(reservation.start_hour)}
+                        {format(parseLocalDate(reservation.date), "d 'de' MMMM", { locale: es })} - {formatTime(reservation.start_hour)}
                       </div>
                     </td>
                     <td className="px-4 py-4">
@@ -543,8 +591,8 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                       </span>
                     </td>
                     <td className="px-4 py-4">
-                      <span className={`px-2 py-1 text-xs font-medium rounded-full ${STATUS_LABELS[reservation.payment_status].color}`}>
-                        {STATUS_LABELS[reservation.payment_status].label}
+                      <span className={`px-2 py-1 text-xs font-medium rounded-full ${getPaymentBadge(reservation).color}`}>
+                        {getPaymentBadge(reservation).label}
                       </span>
                     </td>
                     <td className="px-4 py-4">
@@ -553,7 +601,9 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                       </span>
                     </td>
                     <td className="px-4 py-4">
-                      {reservation.voucher_url ? (
+                      {(comprobantes[reservation.id]?.length ?? 0) > 0 ? (
+                        <ComprobanteGallery comprobantes={comprobantes[reservation.id]} />
+                      ) : reservation.voucher_url ? (
                         <button
                           onClick={() => setSelectedVoucher(reservation.voucher_url)}
                           className="relative w-12 h-12 rounded-lg overflow-hidden border border-gray-200 hover:ring-2 hover:ring-green-500 transition-all"
@@ -570,6 +620,9 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                     </td>
                     <td className="px-4 py-4 text-right">
                       <div className="flex justify-end gap-2">
+                        {/* Only reservations the administrator confirmed can be paid or refused */}
+                        {reservation.status === ReservationStatus.CONFIRMED && (
+                          <>
                         {reservation.payment_status === PaymentStatus.PENDING && (
                           <Button
                             variant="outline"
@@ -590,17 +643,28 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                             Confirmar
                           </Button>
                         )}
-                        {reservation.payment_status !== PaymentStatus.REJECTED &&
-                          reservation.payment_status !== PaymentStatus.PAID && (
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              onClick={() => openRejectModal(reservation.id)}
-                              disabled={processingId === reservation.id}
-                            >
-                              Rechazar
-                            </Button>
-                          )}
+                        {reservation.payment_status === PaymentStatus.VOUCHER_RECEIVED && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => openRejectModal(reservation.id, 'comprobante')}
+                            disabled={processingId === reservation.id}
+                          >
+                            Rechazar comprobante
+                          </Button>
+                        )}
+                        {reservation.payment_status === PaymentStatus.PENDING && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => openRejectModal(reservation.id, 'reservation')}
+                            disabled={processingId === reservation.id}
+                          >
+                            Rechazar
+                          </Button>
+                        )}
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -621,7 +685,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         </div>
       </Card>
 
-      {/* Voucher Zoom Modal */}
+      {/* Zoom of a legacy comprobante (stored as a public URL) */}
       <Modal
         isOpen={!!selectedVoucher}
         onClose={() => setSelectedVoucher(null)}
@@ -648,7 +712,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       <Modal
         isOpen={rejectModalOpen}
         onClose={() => setRejectModalOpen(false)}
-        title="Rechazar Pago"
+        title={rejectMode === 'comprobante' ? 'Rechazar comprobante' : 'Rechazar Pago'}
         size="sm"
         footer={
           <>
@@ -667,7 +731,9 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       >
         <div className="space-y-4">
           <p className="text-gray-600">
-            ¿Está seguro de que desea rechazar este pago? Esta acción no se puede deshacer.
+            {rejectMode === 'comprobante'
+              ? 'El cliente verá el motivo y podrá subir un nuevo comprobante.'
+              : '¿Está seguro de que desea rechazar este pago? Esta acción no se puede deshacer.'}
           </p>
           <div>
             <label htmlFor="rejectReason" className="block text-sm font-medium text-gray-700 mb-1">

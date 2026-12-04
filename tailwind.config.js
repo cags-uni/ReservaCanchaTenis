@@ -19,6 +19,15 @@ export default {
           800: '#2E7D32',
           900: '#1B5E20',
         },
+        sp: {
+          ink: '#1d3028',
+          muted: '#78857d',
+          line: '#e7ebe5',
+          bg: '#f5f7f2',
+          green: '#1f674d',
+          lime: '#d9f27a',
+          mint: '#eaf5eb',
+        },
         tennis: {
           court: '#2E7D32',
           ball: '#CDE02D',
@@ -28,6 +37,8 @@ export default {
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
+        manrope: ['Manrope', 'system-ui', 'sans-serif'],
+        dm: ['DM Sans', 'system-ui', 'sans-serif'],
       },
     },
   },

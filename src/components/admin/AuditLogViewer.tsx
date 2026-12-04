@@ -66,6 +66,7 @@ const ALL_ACTIONS: AuditAction[] = [
 const AuditLogViewer: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [logs, setLogs] = useState<ExtendedAuditLog[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -90,7 +91,7 @@ const AuditLogViewer: React.FC = () => {
   const fetchUsers = useCallback(async () => {
     try {
       const { data } = await supabase
-        .from('user_profiles')
+        .from('profiles')
         .select('id, full_name, role, created_at, updated_at')
         .order('full_name');
       setUsers((data as UserProfile[]) || []);
@@ -148,7 +149,6 @@ const AuditLogViewer: React.FC = () => {
 
       // Enrich logs with user names
       const enrichedLogs: ExtendedAuditLog[] = (data || []).map((log) => {
-        const user = users.find((u) => u.id === log.user_id);
         return {
           id: log.id,
           reservation_id: log.reservation_id,
@@ -159,20 +159,22 @@ const AuditLogViewer: React.FC = () => {
           reason: log.reason,
           ip_address: log.ip_address ?? undefined,
           created_at: log.created_at,
-          user_name: user?.full_name || log.user_id || 'Sistema',
+          user_name: log.user_id || 'Sistema',
           user_email: null, // UserProfile doesn't have email
         };
       });
 
+      setLoadError(null);
       setLogs(enrichedLogs);
       setTotalCount(count || 0);
       setCurrentPage(page);
     } catch (error) {
       console.error('Error fetching audit logs:', error);
+      setLoadError('No se pudieron cargar los registros de auditor\u00eda. Intenta de nuevo.');
     } finally {
       setLoading(false);
     }
-  }, [buildLogsQuery, users]);
+  }, [buildLogsQuery]);
 
   // Initial data fetch
   useEffect(() => {
@@ -181,17 +183,24 @@ const AuditLogViewer: React.FC = () => {
 
   useEffect(() => {
     // Refetch logs when filters or pagination change
-    if (users.length > 0) {
-      void fetchLogs(currentPage);
-    }
-  }, [currentPage, filters, sortConfig, users, fetchLogs]);
+    void fetchLogs(currentPage);
+  }, [currentPage, fetchLogs]);
+
+  // Show the user's name instead of their id once the profiles are loaded
+  const namedLogs = useMemo(() => {
+    const names = new Map(users.map((u) => [u.id, u.full_name]));
+    return logs.map((log) => ({
+      ...log,
+      user_name: (log.user_id && names.get(log.user_id)) || log.user_id || 'Sistema',
+    }));
+  }, [logs, users]);
 
   // Apply search filter to local data
   const filteredLogs = useMemo(() => {
-    if (!filters.searchQuery) return logs;
+    if (!filters.searchQuery) return namedLogs;
 
     const query = filters.searchQuery.toLowerCase();
-    return logs.filter((log) => {
+    return namedLogs.filter((log) => {
       const searchFields = [
         log.id?.toString() || '',
         log.action || '',
@@ -205,7 +214,7 @@ const AuditLogViewer: React.FC = () => {
 
       return searchFields.some((field) => field.toLowerCase().includes(query));
     });
-  }, [logs, filters.searchQuery]);
+  }, [namedLogs, filters.searchQuery]);
 
   // Calculate pagination info
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
@@ -295,7 +304,7 @@ const AuditLogViewer: React.FC = () => {
         UNBLOCKED: 'Desbloqueado',
         CANCELLED: 'Cancelado',
         REJECTED: 'Rechazado',
-        VOUCHER_UPLOADED: 'Voucher Subido',
+        VOUCHER_UPLOADED: 'Comprobante Subido',
         UPDATED: 'Actualizado',
       };
 
@@ -401,6 +410,12 @@ const AuditLogViewer: React.FC = () => {
           </span>
         </Button>
       </div>
+
+      {loadError && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {loadError}
+        </div>
+      )}
 
       {/* Filters */}
       <Card>

@@ -1,83 +1,45 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import type { PaymentStatus, ReservationStatus } from '@/types';
 
 /**
- * Hook to get the count of pending requests that need admin attention.
- *
- * Pending requests include:
- * - Reservations with payment_status = 'voucher_received' (vouchers awaiting confirmation)
- * - Reservations with status = 'pending_confirmation' (reservations awaiting approval)
- *
- * Uses real-time subscription to Supabase for instant updates.
+ * Counts reservations matching the given equality filters, kept up to date
+ * with a real-time subscription (and a 30 s poll as fallback).
  */
-export default function usePendingCount(): number {
+function useReservationCount(channelName: string, filters: Array<[string, string]>): number {
   const [count, setCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+
+  // A stable key so the effect does not restart on every render
+  const filterKey = JSON.stringify(filters);
 
   const fetchCount = useCallback(async () => {
     try {
-      // Count vouchers awaiting confirmation
-      const { count: voucherCount, error: voucherError } = await supabase
-        .from('reservations')
-        .select('*', { count: 'exact', head: true })
-        .eq('payment_status', 'voucher_received' as PaymentStatus)
-        .eq('status', 'confirmed' as ReservationStatus);
-
-      // Count reservations pending confirmation
-      const { count: pendingCount, error: pendingError } = await supabase
-        .from('reservations')
-        .select('*', { count: 'exact', head: true })
-        .eq('status', 'pending_confirmation' as ReservationStatus);
-
-      if (voucherError || pendingError) {
-        console.error('Error fetching pending count:', voucherError || pendingError);
-        return;
+      let query = supabase.from('reservations').select('*', { count: 'exact', head: true });
+      for (const [column, value] of JSON.parse(filterKey) as Array<[string, string]>) {
+        query = query.eq(column, value);
       }
 
-      const totalCount = (voucherCount ?? 0) + (pendingCount ?? 0);
-      setCount(totalCount);
+      const { count: total, error } = await query;
+      if (error) {
+        console.error('Error fetching pending count:', error);
+        return;
+      }
+      setCount(total ?? 0);
     } catch (error) {
       console.error('Error in fetchCount:', error);
-    } finally {
-      setLoading(false);
     }
-  }, []);
+  }, [filterKey]);
 
   useEffect(() => {
-    // Initial fetch
     void fetchCount();
 
-    // Set up real-time subscription
     const channel = supabase
-      .channel('pending-count-changes')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reservations',
-          filter: "payment_status=eq.'voucher_received'",
-        },
-        () => {
-          void fetchCount();
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reservations',
-          filter: "status=eq.'pending_confirmation'",
-        },
-        () => {
-          void fetchCount();
-        }
-      )
+      .channel(channelName)
+      // Any change in reservations (new request, confirmation, comprobante...) can move the count
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reservations' }, () => {
+        void fetchCount();
+      })
       .subscribe();
 
-    // Poll every 30 seconds as fallback
     const pollInterval = setInterval(() => {
       void fetchCount();
     }, 30000);
@@ -86,7 +48,26 @@ export default function usePendingCount(): number {
       clearInterval(pollInterval);
       void supabase.removeChannel(channel);
     };
-  }, [fetchCount]);
+  }, [channelName, fetchCount]);
 
   return count;
+}
+
+/**
+ * Reservation requests waiting for the administrator (status = pending_confirmation).
+ * It is exactly what the "Solicitudes Pendientes" screen lists.
+ */
+export default function usePendingCount(): number {
+  return useReservationCount('pending-requests-count', [['status', 'pending_confirmation']]);
+}
+
+/**
+ * Confirmed reservations whose comprobante(s) wait for the administrator's review.
+ * They are reviewed in "Pagos", not in "Solicitudes Pendientes".
+ */
+export function usePendingPaymentsCount(): number {
+  return useReservationCount('pending-payments-count', [
+    ['status', 'confirmed'],
+    ['payment_status', 'voucher_received'],
+  ]);
 }

@@ -275,7 +275,7 @@ export function handleReservationError(error: any): HandledError {
     errorMessage.includes('upload')
   ) {
     return {
-      userMessage: 'Error con el pago. Por favor verifica el voucher e intenta de nuevo.',
+      userMessage: 'Error con el pago. Por favor verifica el comprobante e intenta de nuevo.',
       logMessage: `Payment/voucher error: ${errorMessage}`,
       shouldRetry: true,
     };

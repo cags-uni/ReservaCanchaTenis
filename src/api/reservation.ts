@@ -17,6 +17,8 @@ export interface ReservationData {
   paymentMethod: PaymentMethod;
   referenceNumber?: string;
   price: number;
+  /** Authenticated user that owns the reservation (required by RLS to read it back) */
+  userId?: string | null;
 }
 
 // Extended data including voucher file for upload
@@ -69,7 +71,7 @@ async function uploadVoucher(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Error al subir voucher',
+      error: error instanceof Error ? error.message : 'Error al subir comprobante',
     };
   }
 }
@@ -81,6 +83,17 @@ export async function createReservation(
   data: ReservationDataWithVoucher
 ): Promise<ReservationResponse> {
   try {
+    // Early, friendly check. Only block when we positively know the slot is
+    // taken; the unique index on reservations stays the authoritative guard.
+    const availability = await checkSlotAvailability(data.courtId, data.date, data.startHour);
+    if (!availability.available && !availability.error) {
+      return {
+        success: false,
+        message: 'Este horario ya fue reservado. Por favor selecciona otro.',
+        error: 'duplicate_reservation',
+      };
+    }
+
     // First, create the reservation record
     const reservationPayload = {
       court_id: data.courtId,
@@ -93,7 +106,7 @@ export async function createReservation(
       customer_phone: data.customerPhone,
       voucher_url: null,
       block_reason: null,
-      user_id: null, // Guest reservation
+      user_id: data.userId ?? null,
       created_by: null,
     };
 
@@ -132,14 +145,14 @@ export async function createReservation(
           return {
             success: true,
             reservationId: reservation.id,
-            message: 'Reserva creada, pero hubo un error al subir el voucher',
+            message: 'Reserva creada, pero hubo un error al subir el comprobante',
           };
         }
       } else {
         return {
           success: true,
           reservationId: reservation.id,
-          message: 'Reserva creada, pero el voucher no pudo ser subido',
+          message: 'Reserva creada, pero el comprobante no pudo ser subido',
         };
       }
     }
@@ -244,7 +257,7 @@ export async function uploadReservationVoucher(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Error al subir voucher',
+      error: error instanceof Error ? error.message : 'Error al subir comprobante',
     };
   }
 }
@@ -258,21 +271,19 @@ export async function checkSlotAvailability(
   startHour: number
 ): Promise<{ available: boolean; error?: string }> {
   try {
-    const { data, error } = await supabase
-      .from('reservations')
-      .select('id')
-      .eq('court_id', courtId)
-      .eq('date', date)
-      .eq('start_hour', startHour)
-      .not('status', 'eq', 'rejected')
-      .single();
+    // is_slot_available() runs as SECURITY DEFINER, so it sees every
+    // reservation, not only the caller's (see migration 20240101000004).
+    const { data, error } = await supabase.rpc('is_slot_available', {
+      p_court_id: courtId,
+      p_date: date,
+      p_start_hour: startHour,
+    });
 
-    if (error && error.code !== 'PGRST116') {
+    if (error) {
       return { available: false, error: error.message };
     }
 
-    // If data exists, slot is not available
-    return { available: !data };
+    return { available: data === true };
   } catch (error) {
     const handledError = handleDatabaseError(error);
     console.error('[Reservation] Slot availability check error:', handledError.logMessage);
@@ -283,27 +294,37 @@ export async function checkSlotAvailability(
   }
 }
 
+/** Errors raised by cancel_own_reservation(), in Spanish for the user */
+const CANCEL_ERROR_MESSAGES: Record<string, string> = {
+  not_authenticated: 'Inicia sesi\u00f3n para cancelar tu reserva.',
+  reservation_not_found: 'No encontramos esa reserva entre las tuyas.',
+  already_cancelled: 'Esta reserva ya estaba cancelada.',
+  reservation_started: 'No se puede cancelar una reserva que ya comenz\u00f3.',
+};
+
 /**
- * Cancel a reservation
+ * Cancel one of the signed-in user's own reservations.
+ *
+ * Runs through the cancel_own_reservation() database function: clients cannot
+ * UPDATE reservations directly (RLS only lets them touch pending ones and not
+ * change their status), and the function also writes the audit entry.
  */
 export async function cancelReservation(
   reservationId: string,
   reason?: string
 ): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
-    // Get current reservation data for audit log
-    const { data: existingReservation } = await getReservationById(reservationId);
-
-    const { error } = await supabase
-      .from('reservations')
-      .update({
-        status: 'rejected',
-        block_reason: reason || 'Cancelled by user',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', reservationId);
+    const { error } = await supabase.rpc('cancel_own_reservation', {
+      p_reservation_id: reservationId,
+      p_reason: reason?.trim() || null,
+    });
 
     if (error) {
+      const known = CANCEL_ERROR_MESSAGES[error.message];
+      if (known) {
+        return { success: false, message: known, error: error.message };
+      }
+
       const handledError = handleDatabaseError(error);
       console.error('[Reservation] Cancel error:', handledError.logMessage);
       return {
@@ -311,24 +332,6 @@ export async function cancelReservation(
         message: handledError.userMessage,
         error: error.message,
       };
-    }
-
-    // Log the cancellation with before/after values
-    if (existingReservation) {
-      await createAuditLog({
-        reservationId,
-        userId: null, // User self-cancellation
-        action: 'CANCELLED',
-        oldValue: {
-          status: existingReservation.status,
-          payment_status: existingReservation.payment_status,
-        },
-        newValue: {
-          status: 'rejected',
-          payment_status: existingReservation.payment_status,
-        },
-        reason: reason || 'Cancelled by user',
-      });
     }
 
     return {
@@ -345,7 +348,6 @@ export async function cancelReservation(
     };
   }
 }
-
 // ============================================
 // Admin Operations with Audit Logging
 // ============================================
@@ -401,6 +403,160 @@ export async function updateReservationStatus(
   }
 }
 
+/**
+ * Confirm a client's reservation request (admin operation).
+ * Payment comes afterwards: the client then uploads their comprobante(s).
+ */
+export async function confirmReservation(
+  reservationId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { id: adminUserId } = await getCurrentAdminUser();
+
+    // Only requests that are still waiting; avoids overwriting a cancelled one
+    const { data, error } = await supabase
+      .from('reservations')
+      .update({
+        status: 'confirmed' as ReservationStatus,
+        updated_at: new Date().toISOString(),
+        updated_by: adminUserId,
+      })
+      .eq('id', reservationId)
+      .eq('status', 'pending_confirmation')
+      .select('id');
+
+    if (error) {
+      const handledError = handleDatabaseError(error);
+      console.error('[Reservation] Confirm error:', handledError.logMessage);
+      return { success: false, error: handledError.userMessage };
+    }
+    if (!data || data.length === 0) {
+      return { success: false, error: 'Esta solicitud ya fue atendida o cancelada.' };
+    }
+
+    await createAuditLog({
+      reservationId,
+      userId: adminUserId,
+      action: 'STATUS_CHANGED',
+      oldValue: { status: 'pending_confirmation' },
+      newValue: { status: 'confirmed' },
+      reason: 'Reserva confirmada por administrador',
+    });
+
+    return { success: true };
+  } catch (error) {
+    const handledError = handleDatabaseError(error);
+    console.error('[Reservation] Confirm error:', handledError.logMessage);
+    return { success: false, error: handledError.userMessage };
+  }
+}
+
+/**
+ * Reject a client's reservation request (admin operation). The slot is freed
+ * and the client sees the reason in "Mis reservas".
+ */
+export async function rejectReservation(
+  reservationId: string,
+  reason: string
+): Promise<{ success: boolean; error?: string }> {
+  const trimmedReason = reason?.trim();
+  if (!trimmedReason) {
+    return { success: false, error: 'El motivo del rechazo es obligatorio' };
+  }
+
+  try {
+    const { id: adminUserId } = await getCurrentAdminUser();
+
+    const { data, error } = await supabase
+      .from('reservations')
+      .update({
+        status: 'rejected' as ReservationStatus,
+        rejection_reason: trimmedReason,
+        updated_at: new Date().toISOString(),
+        updated_by: adminUserId,
+      })
+      .eq('id', reservationId)
+      .eq('status', 'pending_confirmation')
+      .select('id');
+
+    if (error) {
+      const handledError = handleDatabaseError(error);
+      console.error('[Reservation] Reject error:', handledError.logMessage);
+      return { success: false, error: handledError.userMessage };
+    }
+    if (!data || data.length === 0) {
+      return { success: false, error: 'Esta solicitud ya fue atendida o cancelada.' };
+    }
+
+    await createAuditLog({
+      reservationId,
+      userId: adminUserId,
+      action: 'REJECTED',
+      oldValue: { status: 'pending_confirmation' },
+      newValue: { status: 'rejected' },
+      reason: trimmedReason,
+    });
+
+    return { success: true };
+  } catch (error) {
+    const handledError = handleDatabaseError(error);
+    console.error('[Reservation] Reject error:', handledError.logMessage);
+    return { success: false, error: handledError.userMessage };
+  }
+}
+
+/**
+ * Reject the comprobante(s) of a confirmed reservation (admin operation).
+ * The reservation stays confirmed and the client can upload a new comprobante.
+ */
+export async function rejectComprobante(
+  reservationId: string,
+  reason: string
+): Promise<{ success: boolean; error?: string }> {
+  const trimmedReason = reason?.trim();
+  if (!trimmedReason) {
+    return { success: false, error: 'El motivo del rechazo es obligatorio' };
+  }
+
+  try {
+    const { id: adminUserId } = await getCurrentAdminUser();
+
+    const { data, error } = await supabase
+      .from('reservations')
+      .update({
+        payment_status: 'rejected' as PaymentStatus,
+        rejection_reason: trimmedReason,
+        updated_at: new Date().toISOString(),
+        updated_by: adminUserId,
+      })
+      .eq('id', reservationId)
+      .eq('status', 'confirmed')
+      .select('id');
+
+    if (error) {
+      const handledError = handleDatabaseError(error);
+      console.error('[Reservation] Comprobante reject error:', handledError.logMessage);
+      return { success: false, error: handledError.userMessage };
+    }
+    if (!data || data.length === 0) {
+      return { success: false, error: 'Esta reserva ya no est\u00e1 pendiente de pago.' };
+    }
+
+    await createAuditLog({
+      reservationId,
+      userId: adminUserId,
+      action: 'PAYMENT_STATUS_CHANGED',
+      newValue: { payment_status: 'rejected' },
+      reason: trimmedReason,
+    });
+
+    return { success: true };
+  } catch (error) {
+    const handledError = handleDatabaseError(error);
+    console.error('[Reservation] Comprobante reject error:', handledError.logMessage);
+    return { success: false, error: handledError.userMessage };
+  }
+}
 /**
  * Confirm payment for a reservation (admin operation)
  */
@@ -463,6 +619,11 @@ export async function rejectPayment(
   reservationId: string,
   reason: string
 ): Promise<{ success: boolean; error?: string }> {
+  const trimmedReason = reason?.trim();
+  if (!trimmedReason) {
+    return { success: false, error: 'El motivo del rechazo es obligatorio' };
+  }
+
   try {
     // Get current reservation data for audit log
     const { data: existingReservation } = await getReservationById(reservationId);
@@ -474,7 +635,7 @@ export async function rejectPayment(
       .update({
         status: 'rejected' as ReservationStatus,
         payment_status: 'rejected' as PaymentStatus,
-        block_reason: reason,
+        block_reason: trimmedReason,
         updated_at: new Date().toISOString(),
       })
       .eq('id', reservationId);
@@ -498,7 +659,7 @@ export async function rejectPayment(
         payment_status: 'rejected',
         status: 'rejected',
       },
-      reason,
+      reason: trimmedReason,
     });
 
     return { success: true };

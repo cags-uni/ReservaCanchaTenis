@@ -9,6 +9,8 @@ import { createAuditLog, getCurrentAdminUser } from '@/api/auditLog';
 import { validateCancellationReason, getErrorsRecord } from '@/utils/validation';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
+import { generateWhatsAppLink } from '@/lib/whatsappUtils';
+import { parseLocalDate } from '@/lib/dateUtils';
 
 interface CancelReservationModalProps {
   isOpen: boolean;
@@ -159,10 +161,8 @@ const CancelReservationModal: React.FC<CancelReservationModalProps> = ({
         });
 
         // Open WhatsApp with pre-filled message (fallback notification method)
-        const smsMessage = encodeURIComponent(
-          `Hola ${reservation.customer_name}, tu reserva para el ${format(new Date(reservation.date), "d 'de' MMMM 'de' yyyy", { locale: es })} a las ${formatTime(reservation.start_hour)} en ${getCourtName(reservation.court_id)} ha sido cancelada.\n\nMotivo: ${cancelReason.trim()}\n\nPara consultas, contáctanos por WhatsApp.`
-        );
-        const whatsappLink = `https://wa.me/51${reservation.customer_phone.replace(/\D/g, '')}?text=${smsMessage}`;
+        const whatsappMessage = `Hola ${reservation.customer_name}, tu reserva para el ${format(parseLocalDate(reservation.date), "d 'de' MMMM 'de' yyyy", { locale: es })} a las ${formatTime(reservation.start_hour)} en ${getCourtName(reservation.court_id)} ha sido cancelada.\n\nMotivo: ${cancelReason.trim()}\n\nPara consultas, contáctanos por WhatsApp.`;
+        const whatsappLink = generateWhatsAppLink(reservation.customer_phone, whatsappMessage);
         console.log('WhatsApp fallback link:', whatsappLink);
       }
 
@@ -229,7 +229,7 @@ const CancelReservationModal: React.FC<CancelReservationModalProps> = ({
             <div>
               <p className="text-gray-500">Fecha</p>
               <p className="font-medium">
-                {format(new Date(reservation.date), "d 'de' MMMM 'de' yyyy", { locale: es })}
+                {format(parseLocalDate(reservation.date), "d 'de' MMMM 'de' yyyy", { locale: es })}
               </p>
             </div>
             <div>

@@ -11,6 +11,8 @@ interface PendingIndicatorProps {
   animate?: boolean;
   /** Additional CSS classes */
   className?: string;
+  /** Accessible name of the badge (defaults to N solicitudes pendientes) */
+  label?: string;
 }
 
 /**
@@ -25,6 +27,7 @@ export function PendingIndicator({
   max = 99,
   animate = false,
   className = '',
+  label,
 }: PendingIndicatorProps) {
   const [prevCount, setPrevCount] = useState(count);
   const [isHighlighted, setIsHighlighted] = useState(false);
@@ -53,7 +56,7 @@ export function PendingIndicator({
         ${onClick ? 'cursor-pointer hover:scale-110 transition-transform' : ''}
         ${className}
       `.trim()}
-      aria-label={`${count} solicitudes pendientes`}
+      aria-label={label ?? `${count} solicitudes pendientes`}
       disabled={!onClick}
     >
       <span

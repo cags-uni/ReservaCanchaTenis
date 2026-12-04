@@ -11,6 +11,7 @@ This directory contains all Supabase database migrations and configurations for 
 | `migrations/20240101000000_initial_schema.sql` | Core schema: tables, enums, indexes, RLS policies | 2.1, 2.2, 2.3 |
 | `migrations/20240101000001_demo_data.sql` | Initial demo data: courts, fare ranges, settings | 2.4 |
 | `migrations/20240101000002_storage_buckets.sql` | Storage bucket configuration for vouchers | 2.1 |
+| `migrations/20240101000007_comprobantes_and_avatars.sql` | Payment comprobantes (several per client, each linked to one or more reservations), private `comprobantes` bucket, public `avatars` bucket, `profiles.avatar_url` | - |
 | `verify_schema.sql` | Verification script to check schema integrity | - |
 
 ## Setup Instructions
@@ -115,7 +116,7 @@ After running migrations, the database will contain:
   - Afternoon (12pm-5pm): S/ 60
   - Evening (5pm-10pm): S/ 80
 - **Settings**:
-  - Club name: Club Leoncio Prado Tenis
+  - Club name: Club de Tenis Leoncio Prado
   - Yape: 999888777
   - Plin: 999888777
   - WhatsApp: 51999888777

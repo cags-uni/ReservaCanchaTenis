@@ -14,7 +14,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   REJECTED: 'Rechazado',
   PAYMENT_CONFIRMED: 'Pago Confirmado',
   PAYMENT_RECEIVED: 'Pago Recibido',
-  VOUCHER_UPLOADED: 'Voucher Subido',
+  VOUCHER_UPLOADED: 'Comprobante Subido',
   UPDATED: 'Actualizado',
 };
 

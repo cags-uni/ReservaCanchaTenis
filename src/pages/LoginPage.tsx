@@ -1,14 +1,15 @@
-import { useState, FormEvent } from 'react';
+import { useState, useEffect, FormEvent } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import useAuth from '@/context/AuthContext';
 import { Button, Card, Alert, Spinner } from '@/components';
+import { CLUB_NAME } from '@/lib/club';
 
 // ============================================
 // Login Page Component
 // ============================================
 
 export default function LoginPage() {
-  const { signIn, loading: authLoading, error, clearError } = useAuth();
+  const { signIn, user, isAdmin, loading: authLoading, error, clearError } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -17,10 +18,29 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  // Set after a successful sign in, while the profile (and its role) loads
+  const [awaitingProfile, setAwaitingProfile] = useState(false);
 
   // Get redirect destination from location state
   const from = (location.state as { from?: string })?.from || '/';
-  const isLoading = authLoading || isSubmitting;
+  const isLoading = authLoading || isSubmitting || awaitingProfile;
+
+  // The profile is loaded asynchronously after signing in. Once it is
+  // available, admins go to the admin panel unless they were heading
+  // somewhere specific; everyone else returns to where they came from.
+  useEffect(() => {
+    if (!awaitingProfile) return;
+
+    if (user) {
+      const goesToAdmin = isAdmin && from === '/';
+      navigate(goesToAdmin ? '/admin' : from, { replace: true });
+      return;
+    }
+
+    // Fallback if the profile never loads
+    const timer = setTimeout(() => navigate(from, { replace: true }), 3000);
+    return () => clearTimeout(timer);
+  }, [awaitingProfile, user, isAdmin, from, navigate]);
 
   // Clear errors when input changes
   const handleEmailChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -58,8 +78,8 @@ export default function LoginPage() {
       if (signInError) {
         setLocalError(signInError.message);
       } else {
-        // Navigate to the intended destination or default page
-        navigate(from, { replace: true });
+        // The redirect happens in the effect above once the profile is loaded
+        setAwaitingProfile(true);
       }
     } catch {
       setLocalError('Error inesperado. Por favor intenta de nuevo.');
@@ -82,7 +102,7 @@ export default function LoginPage() {
       {/* Header */}
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         <h1 className="text-center text-3xl font-bold text-green-600">
-          Club Leoncio Prado Tenis
+          {CLUB_NAME}
         </h1>
         <h2 className="mt-2 text-center text-xl text-gray-600">
           Sistema de Reservas

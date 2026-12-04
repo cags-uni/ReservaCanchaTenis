@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import Button from '../common/Button';
 import Card from '../common/Card';
 import Alert, { AlertType } from '../common/Alert';
+import { generateDirectWhatsAppLink } from '@/lib/whatsappUtils';
 
 interface ContactSettings {
   // Business information
@@ -104,7 +105,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         value: settings[key] || null,
       }));
 
-      const { error } = await supabase.from('settings').upsert(operations);
+      const { error } = await supabase.from('settings').upsert(operations, { onConflict: 'key' });
       if (error) throw error;
 
       setAlert({ type: 'success', message: 'Configuración guardada correctamente' });
@@ -150,8 +151,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
   const renderBusinessSection = () => (
     <div className="grid gap-4">
       <div>
-        <label className="label">Nombre del Club</label>
-        <input
+        <label htmlFor="contact-club-name" className="label">Nombre del Club</label>
+        <input id="contact-club-name"
           type="text"
           className="input"
           value={settings.club_name}
@@ -160,8 +161,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         />
       </div>
       <div>
-        <label className="label">Dirección</label>
-        <input
+        <label htmlFor="contact-club-address" className="label">Dirección</label>
+        <input id="contact-club-address"
           type="text"
           className="input"
           value={settings.club_address}
@@ -171,8 +172,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label className="label">Teléfono</label>
-          <input
+          <label htmlFor="contact-club-phone" className="label">Teléfono</label>
+          <input id="contact-club-phone"
             type="tel"
             className="input"
             value={settings.club_phone}
@@ -181,8 +182,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
           />
         </div>
         <div>
-          <label className="label">Correo Electrónico</label>
-          <input
+          <label htmlFor="contact-club-email" className="label">Correo Electrónico</label>
+          <input id="contact-club-email"
             type="email"
             className="input"
             value={settings.club_email}
@@ -203,8 +204,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         </h4>
         <div className="grid gap-3">
           <div>
-            <label className="label">Número de Yape</label>
-            <input
+            <label htmlFor="contact-yape-number" className="label">Número de Yape</label>
+            <input id="contact-yape-number"
               type="text"
               className="input"
               value={settings.yape_number}
@@ -213,7 +214,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
             />
           </div>
           <div>
-            <label className="label">Código QR</label>
+            <span className="label">Código QR</span>
             <div className="flex items-start gap-4">
               {settings.yape_qr_url ? (
                 <div className="relative">
@@ -266,8 +267,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
           <span>📲</span> Plin
         </h4>
         <div>
-          <label className="label">Número de Plin</label>
-          <input
+          <label htmlFor="contact-plin-number" className="label">Número de Plin</label>
+          <input id="contact-plin-number"
             type="text"
             className="input"
             value={settings.plin_number}
@@ -285,8 +286,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         <div className="grid gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="label">Banco</label>
-              <input
+              <label htmlFor="contact-bank-name" className="label">Banco</label>
+              <input id="contact-bank-name"
                 type="text"
                 className="input"
                 value={settings.bank_name}
@@ -295,8 +296,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
               />
             </div>
             <div>
-              <label className="label">Número de Cuenta</label>
-              <input
+              <label htmlFor="contact-bank-account" className="label">Número de Cuenta</label>
+              <input id="contact-bank-account"
                 type="text"
                 className="input"
                 value={settings.bank_account_number}
@@ -306,8 +307,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
             </div>
           </div>
           <div>
-            <label className="label">CCI (Código de Cuenta Interbancaria)</label>
-            <input
+            <label htmlFor="contact-bank-cci" className="label">CCI (Código de Cuenta Interbancaria)</label>
+            <input id="contact-bank-cci"
               type="text"
               className="input"
               value={settings.bank_cci}
@@ -323,10 +324,10 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
   const renderSocialSection = () => (
     <div className="grid gap-4">
       <div>
-        <label className="label">WhatsApp</label>
+        <label htmlFor="contact-whatsapp" className="label">WhatsApp</label>
         <div className="flex items-center gap-2">
           <span className="text-gray-500 text-lg">💬</span>
-          <input
+          <input id="contact-whatsapp"
             type="text"
             className="input"
             value={settings.whatsapp_number}
@@ -339,10 +340,10 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         </p>
       </div>
       <div>
-        <label className="label">Facebook</label>
+        <label htmlFor="contact-facebook" className="label">Facebook</label>
         <div className="flex items-center gap-2">
           <span className="text-gray-500 text-lg">📘</span>
-          <input
+          <input id="contact-facebook"
             type="url"
             className="input"
             value={settings.facebook_url}
@@ -352,10 +353,10 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         </div>
       </div>
       <div>
-        <label className="label">Instagram</label>
+        <label htmlFor="contact-instagram" className="label">Instagram</label>
         <div className="flex items-center gap-2">
           <span className="text-gray-500 text-lg">📷</span>
-          <input
+          <input id="contact-instagram"
             type="url"
             className="input"
             value={settings.instagram_url}
@@ -370,8 +371,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
   const renderHoursSection = () => (
     <div className="grid gap-4">
       <div>
-        <label className="label">Lunes a Viernes</label>
-        <input
+        <label htmlFor="contact-hours-weekday" className="label">Lunes a Viernes</label>
+        <input id="contact-hours-weekday"
           type="text"
           className="input"
           value={settings.operating_hours_weekday}
@@ -381,8 +382,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label className="label">Sábado</label>
-          <input
+          <label htmlFor="contact-hours-saturday" className="label">Sábado</label>
+          <input id="contact-hours-saturday"
             type="text"
             className="input"
             value={settings.operating_hours_saturday}
@@ -391,8 +392,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
           />
         </div>
         <div>
-          <label className="label">Domingo</label>
-          <input
+          <label htmlFor="contact-hours-sunday" className="label">Domingo</label>
+          <input id="contact-hours-sunday"
             type="text"
             className="input"
             value={settings.operating_hours_sunday}
@@ -457,7 +458,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         {settings.whatsapp_number && (
           <div className="border-t pt-4">
             <a
-              href={`https://wa.me/${settings.whatsapp_number.replace(/\D/g, '')}`}
+              href={generateDirectWhatsAppLink(settings.whatsapp_number)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 text-green-600 hover:text-green-700"
@@ -473,7 +474,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="animate-spin h-8 w-8 border-4 border-green-600 border-t-transparent rounded-full" />
+        <div role="status" aria-label="Cargando configuración" className="animate-spin h-8 w-8 border-4 border-green-600 border-t-transparent rounded-full" />
       </div>
     );
   }

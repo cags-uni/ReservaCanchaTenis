@@ -5,6 +5,26 @@ import type { Reservation, ReservationStatus, PaymentStatus, AuditLogEntry } fro
 import { ReservationStatus as ReservationStatusEnum } from '@/types';
 import { supabase } from '@/lib/supabase';
 import CancelReservationModal from './CancelReservationModal';
+import PhoneField from '../common/PhoneField';
+import WhatsAppButton from '../common/WhatsAppButton';
+import {
+  createReservationConfirmationMessage,
+  createReservationContactMessage,
+} from '@/lib/whatsappUtils';
+import { formatDateToDD_MM_AAAA, parseLocalDate } from '@/lib/dateUtils';
+import {
+  DEFAULT_COUNTRY_ISO,
+  buildInternationalPhone,
+  splitInternationalPhone,
+  validateLocalNumber,
+} from '@/lib/phone';
+
+/** Stored phone -> editable { iso, number }. Unknown formats are kept as typed. */
+const toPhoneValue = (stored: string) =>
+  splitInternationalPhone(stored) ?? {
+    iso: DEFAULT_COUNTRY_ISO,
+    number: stored.replace(/\D/g, ''),
+  };
 
 // Status display configuration
 const statusConfig: Record<ReservationStatus, { label: string; className: string }> = {
@@ -17,7 +37,7 @@ const statusConfig: Record<ReservationStatus, { label: string; className: string
 // Payment status display configuration
 const paymentStatusConfig: Record<PaymentStatus, { label: string; className: string }> = {
   pending: { label: 'Pendiente', className: 'badge-pending' },
-  voucher_received: { label: 'Voucher Recibido', className: 'badge-confirmed' },
+  voucher_received: { label: 'Comprobante Recibido', className: 'badge-confirmed' },
   paid: { label: 'Pagada', className: 'badge-paid' },
   rejected: { label: 'Rechazada', className: 'badge-blocked' },
   refunded: { label: 'Reembolsada', className: 'badge-blocked' },
@@ -48,7 +68,8 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState('');
-  const [editPhone, setEditPhone] = useState('');
+  const [editPhone, setEditPhone] = useState(toPhoneValue(''));
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -60,7 +81,8 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
   useEffect(() => {
     if (reservation) {
       setEditName(reservation.customer_name);
-      setEditPhone(reservation.customer_phone);
+      setEditPhone(toPhoneValue(reservation.customer_phone));
+      setPhoneError(null);
       setShowCancelConfirm(false);
       setShowCancelModal(false);
       loadAuditLogs(reservation.id);
@@ -118,10 +140,21 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
 
   // Handle save customer info
   const handleSaveCustomerInfo = () => {
-    if (reservation && onCustomerInfoChange && editName.trim() && editPhone.trim()) {
-      onCustomerInfoChange(reservation.id, editName.trim(), editPhone.trim());
-      setIsEditing(false);
+    if (!reservation || !onCustomerInfoChange || !editName.trim()) return;
+
+    const error = validateLocalNumber(editPhone.iso, editPhone.number);
+    if (error) {
+      setPhoneError(error);
+      return;
     }
+
+    onCustomerInfoChange(
+      reservation.id,
+      editName.trim(),
+      buildInternationalPhone(editPhone.iso, editPhone.number)
+    );
+    setPhoneError(null);
+    setIsEditing(false);
   };
 
   // Handle download voucher
@@ -129,7 +162,7 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
     if (reservation?.voucher_url) {
       const link = document.createElement('a');
       link.href = reservation.voucher_url;
-      link.download = `voucher-${reservation.id}.jpg`;
+      link.download = `comprobante-${reservation.id}.jpg`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -221,7 +254,8 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
                     onClick={() => {
                       setIsEditing(false);
                       setEditName(reservation.customer_name);
-                      setEditPhone(reservation.customer_phone);
+                      setEditPhone(toPhoneValue(reservation.customer_phone));
+                      setPhoneError(null);
                     }}
                   >
                     Cancelar
@@ -250,13 +284,16 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="label">Teléfono</label>
-                  <input
-                    type="tel"
-                    className="input"
+                  <label htmlFor="editPhone" className="label">N&uacute;mero de WhatsApp</label>
+                  <PhoneField
+                    id="editPhone"
+                    variant="admin"
                     value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
-                    placeholder="Teléfono del cliente"
+                    onChange={(value) => {
+                      setEditPhone(value);
+                      setPhoneError(null);
+                    }}
+                    error={phoneError}
                   />
                 </div>
               </div>
@@ -269,6 +306,28 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
                 <div>
                   <p className="text-gray-500">Teléfono</p>
                   <p className="font-medium">{reservation.customer_phone}</p>
+                  <WhatsAppButton
+                    className="mt-2"
+                    phone={reservation.customer_phone}
+                    recipientName={reservation.customer_name}
+                    message={
+                      reservation.status === ReservationStatusEnum.CONFIRMED ||
+                      reservation.status === ReservationStatusEnum.PAID
+                        ? createReservationConfirmationMessage(
+                            reservation.customer_name,
+                            `Cancha ${reservation.court_id}`,
+                            formatDateToDD_MM_AAAA(reservation.date),
+                            reservation.start_hour,
+                            reservation.price
+                          )
+                        : createReservationContactMessage(
+                            reservation.customer_name,
+                            `Cancha ${reservation.court_id}`,
+                            formatDateToDD_MM_AAAA(reservation.date),
+                            reservation.start_hour
+                          )
+                    }
+                  />
                 </div>
               </div>
             )}
@@ -281,7 +340,7 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
               <div>
                 <p className="text-gray-500">Fecha</p>
                 <p className="font-medium">
-                  {new Date(reservation.date).toLocaleDateString('es-PE', {
+                  {parseLocalDate(reservation.date).toLocaleDateString('es-PE', {
                     weekday: 'long',
                     year: 'numeric',
                     month: 'long',
@@ -328,7 +387,7 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
               </div>
               <div className="bg-gray-200 rounded-lg p-4 text-center">
                 <p className="text-sm text-gray-600">
-                  Voucher cargado ✓
+                  Comprobante cargado ✓
                 </p>
               </div>
             </div>
@@ -434,7 +493,7 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
             </button>
             <img
               src={reservation.voucher_url}
-              alt="Voucher de pago"
+              alt="Comprobante de pago"
               className="max-w-full max-h-[85vh] object-contain rounded-lg"
               onClick={(e) => e.stopPropagation()}
             />

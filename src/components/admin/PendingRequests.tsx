@@ -1,65 +1,70 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import { PaymentStatus } from '@/types';
+import { ReservationStatus } from '@/types';
 import { formatPriceToPEN } from '@/lib/currencyUtils';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Button, Modal, Card, Alert } from '@/components';
-import { Skeleton, SkeletonList } from '@/components';
-import { createAuditLog, getCurrentAdminUser } from '@/api/auditLog';
-import { confirmPayment, rejectPayment } from '@/api/reservation';
+import { Skeleton } from '@/components';
+import { confirmReservation, rejectReservation } from '@/api/reservation';
 import type { Reservation } from '@/types';
+import WhatsAppButton from '@/components/common/WhatsAppButton';
+import { createReservationContactMessage } from '@/lib/whatsappUtils';
+import { formatDateToDD_MM_AAAA, parseLocalDate } from '@/lib/dateUtils';
 
 interface PendingRequestsProps {
   onRefresh?: () => void;
 }
 
-interface RejectReason {
-  reservationId: string;
-  reason: string;
+/** All the pending requests made by the same client. */
+interface ClientRequests {
+  key: string;
+  customerName: string;
+  customerPhone: string;
+  reservations: Reservation[];
+  total: number;
+  requestedAt: string;
 }
+
+const getCourtName = (courtId: number): string => `Cancha ${courtId}`;
+
+const formatTime = (hour: number): string => `${hour.toString().padStart(2, '0')}:00`;
+
+const byDateAsc = (a: Reservation, b: Reservation) =>
+  a.date.localeCompare(b.date) || a.start_hour - b.start_hour || a.court_id - b.court_id;
 
 // Skeleton for loading state
 const RequestCardSkeleton: React.FC = () => (
   <Card className="overflow-hidden">
     <div className="p-4">
       <div className="flex justify-between items-start mb-3">
-        <div className="flex items-center gap-3">
-          <Skeleton variant="circular" width={40} height={40} />
-          <div>
-            <Skeleton width={120} height={16} className="mb-1" />
-            <Skeleton width={80} height={12} />
-          </div>
+        <div>
+          <Skeleton width={120} height={16} className="mb-1" />
+          <Skeleton width={80} height={12} />
         </div>
         <Skeleton variant="rectangular" width={100} height={24} className="rounded-full" />
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i}>
-            <Skeleton width={60} height={10} className="mb-1" />
-            <Skeleton width={80} height={14} />
-          </div>
-        ))}
-      </div>
-      <div className="flex justify-end gap-3 pt-3 border-t border-gray-100">
-        <Skeleton variant="rectangular" width={80} height={36} className="rounded-lg" />
-        <Skeleton variant="rectangular" width={100} height={36} className="rounded-lg" />
-      </div>
+      {[1, 2].map((i) => (
+        <Skeleton key={i} width="100%" height={40} className="mb-2" />
+      ))}
     </div>
   </Card>
 );
 
+/**
+ * Reservation requests made by clients that wait for the administrator.
+ * Confirming a request does not mean it is paid: afterwards the client uploads
+ * their comprobante(s), which are reviewed in "Pagos".
+ */
 const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDate, setFilterDate] = useState<string>('');
-  const [selectedVoucher, setSelectedVoucher] = useState<string | null>(null);
-  const [rejectModalOpen, setRejectModalOpen] = useState(false);
+  const [rejectIds, setRejectIds] = useState<string[]>([]);
   const [rejectReason, setRejectReason] = useState('');
-  const [rejectingId, setRejectingId] = useState<string | null>(null);
-  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [processingIds, setProcessingIds] = useState<string[]>([]);
 
   const fetchPendingRequests = useCallback(async () => {
     setLoading(true);
@@ -68,8 +73,9 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
       const { data, error: fetchError } = await supabase
         .from('reservations')
         .select('*')
-        .eq('payment_status', PaymentStatus.VOUCHER_RECEIVED)
-        .order('created_at', { ascending: false });
+        .eq('status', ReservationStatus.PENDING_CONFIRMATION)
+        .is('block_reason', null)
+        .order('created_at', { ascending: true });
 
       if (fetchError) throw new Error(fetchError.message);
       setReservations((data ?? []) as Reservation[]);
@@ -84,91 +90,101 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
     void fetchPendingRequests();
   }, [fetchPendingRequests]);
 
-  const filteredReservations = useMemo(() => {
-    return reservations.filter((reservation) => {
-      // Filter by search term (customer name or phone)
+  const groups = useMemo<ClientRequests[]>(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const matches = reservations.filter((r) => {
       const matchesSearch =
-        !searchTerm ||
-        reservation.customer_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        reservation.customer_phone.includes(searchTerm);
-
-      // Filter by date
-      const matchesDate = !filterDate || reservation.date === filterDate;
-
+        !term ||
+        r.customer_name.toLowerCase().includes(term) ||
+        r.customer_phone.includes(searchTerm.trim());
+      const matchesDate = !filterDate || r.date === filterDate;
       return matchesSearch && matchesDate;
     });
+
+    const byClient = new Map<string, ClientRequests>();
+    for (const r of matches) {
+      const key = r.user_id ?? `${r.customer_phone}|${r.customer_name}`;
+      const group = byClient.get(key);
+      if (group) {
+        group.reservations.push(r);
+        group.total += r.price;
+        if (r.created_at < group.requestedAt) group.requestedAt = r.created_at;
+      } else {
+        byClient.set(key, {
+          key,
+          customerName: r.customer_name,
+          customerPhone: r.customer_phone,
+          reservations: [r],
+          total: r.price,
+          requestedAt: r.created_at,
+        });
+      }
+    }
+
+    const list = Array.from(byClient.values());
+    list.forEach((g) => g.reservations.sort(byDateAsc));
+    // Oldest request first
+    return list.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
   }, [reservations, searchTerm, filterDate]);
 
-  const handleApprove = async (reservation: Reservation) => {
-    setProcessingId(reservation.id);
-    try {
-      // Use the API function with audit logging
-      const result = await confirmPayment(reservation.id);
+  const isProcessing = (id: string) => processingIds.includes(id);
 
-      if (!result.success) {
-        throw new Error(result.error || 'Error al aprobar la solicitud');
+  /** Runs `action` for every id, then reloads and reports the ones that failed. */
+  const processAll = async (
+    ids: string[],
+    action: (id: string) => Promise<{ success: boolean; error?: string }>,
+    failureText: string
+  ) => {
+    setProcessingIds((prev) => [...prev, ...ids]);
+    setError(null);
+
+    const failures: string[] = [];
+    for (const id of ids) {
+      try {
+        const result = await action(id);
+        if (!result.success) failures.push(result.error || failureText);
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : failureText);
       }
-
-      await fetchPendingRequests();
-      onRefresh?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al aprobar la solicitud');
-    } finally {
-      setProcessingId(null);
     }
+
+    await fetchPendingRequests(); // clears the error, so report afterwards
+    if (failures.length > 0) {
+      const unique = Array.from(new Set(failures));
+      setError(
+        ids.length > 1
+          ? `${failures.length} de ${ids.length} solicitudes fallaron: ${unique.join(' ')}`
+          : unique[0]
+      );
+    }
+    onRefresh?.();
+    setProcessingIds((prev) => prev.filter((id) => !ids.includes(id)));
   };
 
-  const openRejectModal = (reservationId: string) => {
-    setRejectingId(reservationId);
+  const handleConfirm = (ids: string[]) =>
+    processAll(ids, (id) => confirmReservation(id), 'Error al confirmar la solicitud');
+
+  const openRejectModal = (ids: string[]) => {
+    setRejectIds(ids);
     setRejectReason('');
-    setRejectModalOpen(true);
   };
+
+  const closeRejectModal = () => setRejectIds([]);
 
   const handleReject = async () => {
-    if (!rejectingId || !rejectReason.trim()) return;
+    const reason = rejectReason.trim();
+    if (rejectIds.length === 0 || !reason) return;
 
-    setProcessingId(rejectingId);
-    setRejectModalOpen(false);
-
-    try {
-      // Use the API function with audit logging
-      const result = await rejectPayment(rejectingId, rejectReason);
-
-      if (!result.success) {
-        throw new Error(result.error || 'Error al rechazar la solicitud');
-      }
-
-      await fetchPendingRequests();
-      onRefresh?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al rechazar la solicitud');
-    } finally {
-      setProcessingId(null);
-      setRejectingId(null);
-    }
-  };
-
-  const getCourtName = (courtId: number): string => {
-    return courtId === 1 ? 'Cancha 1' : 'Cancha 2';
-  };
-
-  const formatTime = (hour: number): string => {
-    return `${hour.toString().padStart(2, '0')}:00`;
+    const ids = rejectIds;
+    closeRejectModal();
+    await processAll(ids, (id) => rejectReservation(id, reason), 'Error al rechazar la solicitud');
   };
 
   // Loading state
   if (loading && reservations.length === 0) {
     return (
       <div className="space-y-4">
-        <h2 className="text-xl font-semibold text-gray-900">Solicitudes Pendientes</h2>
-
-        {/* Filters skeleton */}
-        <div className="flex flex-col sm:flex-row gap-4">
-          <Skeleton width="100%" height={40} className="rounded-lg" />
-          <Skeleton width="100%" height={40} className="rounded-lg" />
-        </div>
-
-        {/* Cards skeleton */}
+        <h2 className="text-xl font-semibold text-gray-900">Reservas por Confirmar</h2>
         <div className="space-y-4">
           {[1, 2, 3].map((i) => (
             <RequestCardSkeleton key={i} />
@@ -178,9 +194,22 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
     );
   }
 
+  const rejectingMany = rejectIds.length > 1;
+
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-semibold text-gray-900">Solicitudes Pendientes</h2>
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-1">
+        <div>
+          <h2 className="text-xl font-semibold text-gray-900">Reservas por Confirmar</h2>
+          <p className="text-sm text-gray-500">
+            Reservas pedidas por los clientes que esperan tu confirmaci&oacute;n. El pago se sube
+            despu&eacute;s de confirmar.
+          </p>
+        </div>
+        <span className="text-sm font-medium text-gray-600">
+          {reservations.length} {reservations.length === 1 ? 'solicitud' : 'solicitudes'}
+        </span>
+      </div>
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-4">
@@ -210,6 +239,11 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
           />
         </div>
       </div>
+      <p className="text-xs text-gray-500">
+        {filterDate
+          ? `Mostrando solo las solicitudes del ${formatDateToDD_MM_AAAA(filterDate)}.`
+          : 'Se muestran las solicitudes de todas las fechas. Elige una fecha para filtrar.'}
+      </p>
 
       {error && (
         <Alert type="error" dismissible onDismiss={() => setError(null)}>
@@ -217,133 +251,152 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
         </Alert>
       )}
 
-      {filteredReservations.length === 0 ? (
+      {groups.length === 0 ? (
         <Card className="text-center py-8">
           <p className="text-gray-500">
             {loading
               ? 'Cargando...'
               : reservations.length === 0
-              ? 'No hay solicitudes pendientes de pago'
+              ? 'No hay solicitudes pendientes de confirmación'
               : 'No se encontraron solicitudes con los filtros aplicados'}
           </p>
         </Card>
       ) : (
         <div className="space-y-4">
-          {filteredReservations.map((reservation) => (
-            <Card key={reservation.id} className="overflow-hidden">
-              <div className="p-4">
-                <div className="flex justify-between items-start mb-3">
-                  <div>
-                    <h3 className="font-semibold text-gray-900">
-                      {reservation.customer_name}
-                    </h3>
-                    <p className="text-sm text-gray-600">{reservation.customer_phone}</p>
-                  </div>
-                  <span className="px-3 py-1 text-sm font-medium text-yellow-700 bg-yellow-100 rounded-full">
-                    Esperando confirmación
-                  </span>
-                </div>
+          {groups.map((group) => {
+            const ids = group.reservations.map((r) => r.id);
+            const busy = ids.some(isProcessing);
+            const first = group.reservations[0];
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
-                  <div>
-                    <p className="text-xs text-gray-500 uppercase">Cancha</p>
-                    <p className="font-medium">{getCourtName(reservation.court_id)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 uppercase">Fecha</p>
-                    <p className="font-medium">
-                      {format(new Date(reservation.date), "d 'de' MMMM 'de' yyyy", { locale: es })}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 uppercase">Hora</p>
-                    <p className="font-medium">{formatTime(reservation.start_hour)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 uppercase">Precio</p>
-                    <p className="font-medium text-green-700">
-                      {formatPriceToPEN(reservation.price)}
-                    </p>
-                  </div>
-                </div>
-
-                {reservation.voucher_url && (
-                  <div className="mb-3">
-                    <p className="text-xs text-gray-500 uppercase mb-1">Comprobante</p>
-                    <button
-                      onClick={() => setSelectedVoucher(reservation.voucher_url)}
-                      className="relative w-24 h-16 rounded-lg overflow-hidden border border-gray-200 hover:ring-2 hover:ring-green-500 transition-all"
-                    >
-                      <img
-                        src={reservation.voucher_url}
-                        alt="Comprobante de pago"
-                        className="w-full h-full object-cover"
+            return (
+              <Card key={group.key} className="overflow-hidden">
+                <div className="p-4">
+                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 mb-3">
+                    <div>
+                      <h3 className="font-semibold text-gray-900">{group.customerName}</h3>
+                      <p className="text-sm text-gray-600">{group.customerPhone}</p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Solicitado el{' '}
+                        {format(new Date(group.requestedAt), "d 'de' MMMM, HH:mm", { locale: es })}
+                      </p>
+                      <WhatsAppButton
+                        className="mt-2"
+                        phone={group.customerPhone}
+                        recipientName={group.customerName}
+                        message={createReservationContactMessage(
+                          group.customerName,
+                          getCourtName(first.court_id),
+                          formatDateToDD_MM_AAAA(first.date),
+                          first.start_hour
+                        )}
                       />
-                    </button>
+                    </div>
+                    <div className="sm:text-right">
+                      <span className="inline-block px-3 py-1 text-sm font-medium text-yellow-700 bg-yellow-100 rounded-full">
+                        Esperando confirmación
+                      </span>
+                      <p className="mt-2 text-sm text-gray-600">
+                        {group.reservations.length}{' '}
+                        {group.reservations.length === 1 ? 'turno' : 'turnos'} &middot;{' '}
+                        <span className="font-semibold text-green-700">
+                          {formatPriceToPEN(group.total)}
+                        </span>
+                      </p>
+                    </div>
                   </div>
-                )}
 
-                <div className="flex justify-end gap-3 pt-3 border-t border-gray-100">
-                  <Button
-                    variant="outline"
-                    onClick={() => openRejectModal(reservation.id)}
-                    disabled={processingId === reservation.id}
-                  >
-                    Rechazar
-                  </Button>
-                  <Button
-                    variant="primary"
-                    onClick={() => handleApprove(reservation)}
-                    isLoading={processingId === reservation.id}
-                  >
-                    Aprobar Pago
-                  </Button>
+                  <ul className="divide-y divide-gray-100 border border-gray-100 rounded-lg">
+                    {group.reservations.map((reservation) => (
+                      <li
+                        key={reservation.id}
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-3 py-3"
+                      >
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-1 flex-1">
+                          <div>
+                            <p className="text-xs text-gray-500 uppercase">Cancha</p>
+                            <p className="font-medium">{getCourtName(reservation.court_id)}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 uppercase">Fecha</p>
+                            <p className="font-medium">
+                              {format(parseLocalDate(reservation.date), "d 'de' MMMM yyyy", {
+                                locale: es,
+                              })}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 uppercase">Hora</p>
+                            <p className="font-medium">
+                              {formatTime(reservation.start_hour)} &ndash;{' '}
+                              {formatTime(reservation.start_hour + 1)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 uppercase">Precio</p>
+                            <p className="font-medium text-green-700">
+                              {formatPriceToPEN(reservation.price)}
+                            </p>
+                          </div>
+                          {reservation.customer_name !== group.customerName && (
+                            <p className="col-span-2 sm:col-span-4 text-xs text-gray-500">
+                              Tenista: {reservation.customer_name}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex gap-2 sm:justify-end">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Rechazar ${getCourtName(reservation.court_id)} ${reservation.date} ${formatTime(reservation.start_hour)}`}
+                            onClick={() => openRejectModal([reservation.id])}
+                            disabled={isProcessing(reservation.id)}
+                          >
+                            Rechazar
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            aria-label={`Confirmar ${getCourtName(reservation.court_id)} ${reservation.date} ${formatTime(reservation.start_hour)}`}
+                            onClick={() => void handleConfirm([reservation.id])}
+                            isLoading={isProcessing(reservation.id)}
+                          >
+                            Confirmar
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {group.reservations.length > 1 && (
+                    <div className="flex justify-end gap-3 pt-3 mt-3 border-t border-gray-100">
+                      <Button variant="outline" onClick={() => openRejectModal(ids)} disabled={busy}>
+                        Rechazar todas
+                      </Button>
+                      <Button variant="primary" onClick={() => void handleConfirm(ids)} isLoading={busy}>
+                        Confirmar todas ({group.reservations.length})
+                      </Button>
+                    </div>
+                  )}
                 </div>
-              </div>
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </div>
       )}
 
-      {/* Voucher Zoom Modal */}
-      <Modal
-        isOpen={!!selectedVoucher}
-        onClose={() => setSelectedVoucher(null)}
-        title="Comprobante de Pago"
-        size="lg"
-      >
-        {selectedVoucher && (
-          <div className="flex justify-center">
-            <img
-              src={selectedVoucher}
-              alt="Comprobante de pago"
-              className="max-w-full max-h-[70vh] rounded-lg"
-            />
-          </div>
-        )}
-        <div className="flex justify-center mt-4">
-          <Button variant="outline" onClick={() => setSelectedVoucher(null)}>
-            Cerrar
-          </Button>
-        </div>
-      </Modal>
-
       {/* Reject Confirmation Modal */}
       <Modal
-        isOpen={rejectModalOpen}
-        onClose={() => setRejectModalOpen(false)}
-        title="Rechazar Solicitud"
+        isOpen={rejectIds.length > 0}
+        onClose={closeRejectModal}
+        title={rejectingMany ? 'Rechazar solicitudes' : 'Rechazar solicitud'}
         size="sm"
         footer={
           <>
-            <Button variant="outline" onClick={() => setRejectModalOpen(false)}>
+            <Button variant="outline" onClick={closeRejectModal}>
               Cancelar
             </Button>
-            <Button
-              variant="primary"
-              onClick={handleReject}
-              disabled={!rejectReason.trim() || processingId === rejectingId}
-            >
+            <Button variant="danger" onClick={handleReject} disabled={!rejectReason.trim()}>
               Rechazar
             </Button>
           </>
@@ -351,7 +404,9 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
       >
         <div className="space-y-4">
           <p className="text-gray-600">
-            ¿Está seguro de que desea rechazar esta solicitud? Esta acción no se puede deshacer.
+            {rejectingMany
+              ? `Vas a rechazar ${rejectIds.length} solicitudes. Los horarios quedarán libres y el cliente verá el motivo.`
+              : 'Vas a rechazar esta solicitud. El horario quedará libre y el cliente verá el motivo.'}
           </p>
           <div>
             <label htmlFor="rejectReason" className="block text-sm font-medium text-gray-700 mb-1">
@@ -364,7 +419,6 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
               placeholder="Ingrese el motivo del rechazo..."
               rows={3}
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent resize-none"
-              disabled={processingId === rejectingId}
             />
           </div>
         </div>

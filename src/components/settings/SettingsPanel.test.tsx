@@ -1,23 +1,32 @@
-import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SettingsPanel from './SettingsPanel';
-import { supabase } from '@/lib/supabase';
 import type { Court } from '@/types';
 
-// Mock Supabase
+// One mock per table, shaped like the queries the component really runs:
+//   courts   -> select('*').order('name') | update(...).eq('id', n) | insert(...).select().single()
+//   settings -> select('key, value')      | upsert(rows, { onConflict })
+const mocks = vi.hoisted(() => {
+  const courtsTable = {
+    select: vi.fn(),
+    update: vi.fn(),
+    insert: vi.fn(),
+  };
+  const settingsTable = {
+    select: vi.fn(),
+    upsert: vi.fn(),
+  };
+  const from = vi.fn((table: string) => (table === 'courts' ? courtsTable : settingsTable));
+  return { courtsTable, settingsTable, from };
+});
+
 vi.mock('@/lib/supabase', () => ({
-  supabase: {
-    from: vi.fn(() => ({
-      select: vi.fn(() => Promise.resolve({ data: [], error: null })),
-      insert: vi.fn(() => Promise.resolve({ data: null, error: null })),
-      update: vi.fn(() => Promise.resolve({ error: null })),
-      upsert: vi.fn(() => Promise.resolve({ error: null })),
-    })),
-  },
+  supabase: { from: mocks.from },
 }));
 
-// Mock data
+const { courtsTable, settingsTable } = mocks;
+
 const mockCourts: Court[] = [
   { id: 1, name: 'Cancha Principal', is_active: true, created_at: '2024-01-01' },
   { id: 2, name: 'Cancha Secundario', is_active: false, created_at: '2024-01-01' },
@@ -35,471 +44,347 @@ const mockSettingsData = [
   { key: 'cancellation_policy', value: 'Cancelar 24h antes' },
 ];
 
-describe('SettingsPanel', () => {
-  const mockOnSettingsChange = vi.fn();
+/** Default behaviour of every query; individual tests override pieces of it. */
+const setupSupabase = ({
+  courts = mockCourts,
+  settings = mockSettingsData,
+}: { courts?: Court[]; settings?: typeof mockSettingsData } = {}) => {
+  const eq = vi.fn().mockResolvedValue({ error: null });
 
+  courtsTable.select.mockReturnValue({
+    order: vi.fn().mockResolvedValue({ data: courts, error: null }),
+  });
+  courtsTable.update.mockReturnValue({ eq });
+  courtsTable.insert.mockReturnValue({
+    select: vi.fn().mockReturnValue({
+      single: vi.fn().mockResolvedValue({
+        data: { id: 3, name: 'Cancha 3', is_active: true, created_at: '2024-01-01' },
+        error: null,
+      }),
+    }),
+  });
+
+  settingsTable.select.mockResolvedValue({ data: settings, error: null });
+  settingsTable.upsert.mockResolvedValue({ error: null });
+
+  return { eq };
+};
+
+const renderPanel = async (onSettingsChange = vi.fn()) => {
+  render(<SettingsPanel onSettingsChange={onSettingsChange} />);
+  await screen.findByText('Gesti\u00f3n de Canchas');
+  return onSettingsChange;
+};
+
+const openTab = async (name: 'Horarios' | 'General') => {
+  fireEvent.click(screen.getByRole('button', { name }));
+  await screen.findByText(name === 'Horarios' ? 'Configuraci\u00f3n de Horarios' : 'Configuraci\u00f3n General');
+};
+
+describe('SettingsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockOnSettingsChange.mockClear();
-
-    // Setup default mock implementations
-    const mockFrom = supabase.from as ReturnType<typeof vi.fn>;
-    const mockSelect = vi.fn();
-
-    mockSelect.mockImplementation((query: string) => {
-      if (query === 'courts') {
-        return Promise.resolve({ data: mockCourts, error: null });
-      }
-      if (query === '*') {
-        return Promise.resolve({ data: mockSettingsData, error: null });
-      }
-      return Promise.resolve({ data: [], error: null });
-    });
-
-    mockFrom.mockReturnValue({
-      select: mockSelect,
-      insert: vi.fn(() => Promise.resolve({ data: { id: 3, ...mockCourts[0] }, error: null })),
-      update: vi.fn(() => Promise.resolve({ error: null })),
-      upsert: vi.fn(() => Promise.resolve({ error: null })),
-    });
+    setupSupabase();
   });
 
   afterEach(() => {
     cleanup();
   });
 
+  describe('Loading', () => {
+    it('shows an accessible spinner while fetching', async () => {
+      let resolveSettings: (value: unknown) => void = () => {};
+      settingsTable.select.mockReturnValue(new Promise((resolve) => (resolveSettings = resolve)));
+
+      render(<SettingsPanel />);
+      expect(screen.getByRole('status', { name: /cargando/i })).toBeInTheDocument();
+
+      resolveSettings({ data: mockSettingsData, error: null });
+      await screen.findByText('Gesti\u00f3n de Canchas');
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('reads courts ordered by name and the key/value pairs of settings', async () => {
+      await renderPanel();
+      expect(mocks.from).toHaveBeenCalledWith('courts');
+      expect(mocks.from).toHaveBeenCalledWith('settings');
+      expect(courtsTable.select).toHaveBeenCalledWith('*');
+      expect(settingsTable.select).toHaveBeenCalledWith('key, value');
+    });
+
+    it('shows an error when the settings cannot be loaded', async () => {
+      settingsTable.select.mockResolvedValue({ data: null, error: new Error('boom') });
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      render(<SettingsPanel />);
+
+      expect(await screen.findByText('Error al cargar la configuraci\u00f3n')).toBeInTheDocument();
+      consoleError.mockRestore();
+    });
+  });
+
   describe('Tab Navigation', () => {
     it('renders three tabs: Canchas, Horarios, General', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      // Wait for loading to complete
-      await waitFor(() => {
-        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      });
-
-      expect(screen.getByText('Canchas')).toBeInTheDocument();
-      expect(screen.getByText('Horarios')).toBeInTheDocument();
-      expect(screen.getByText('General')).toBeInTheDocument();
+      await renderPanel();
+      expect(screen.getByRole('button', { name: 'Canchas' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Horarios' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'General' })).toBeInTheDocument();
     });
 
-    it('switches to Horarios tab when clicked', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+    it('defaults to the Canchas tab', async () => {
+      await renderPanel();
+      expect(screen.getByText('Gesti\u00f3n de Canchas')).toBeInTheDocument();
+    });
 
-      await waitFor(() => {
-        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      });
-
-      const horariosTab = screen.getByText('Horarios');
-      fireEvent.click(horariosTab);
-
-      expect(screen.getByText('Configuración de Horarios')).toBeInTheDocument();
+    it('switches to the Horarios tab', async () => {
+      await renderPanel();
+      await openTab('Horarios');
       expect(screen.getByText('Hora de Apertura')).toBeInTheDocument();
       expect(screen.getByText('Hora de Cierre')).toBeInTheDocument();
+      expect(screen.queryByText('Gesti\u00f3n de Canchas')).not.toBeInTheDocument();
     });
 
-    it('switches to General tab when clicked', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      });
-
-      const generalTab = screen.getByText('General');
-      fireEvent.click(generalTab);
-
-      expect(screen.getByText('Configuración General')).toBeInTheDocument();
+    it('switches to the General tab', async () => {
+      await renderPanel();
+      await openTab('General');
       expect(screen.getByText('Nombre del Club')).toBeInTheDocument();
-    });
-
-    it('defaults to Canchas tab', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      });
-
-      // Canchas should be active by default
-      expect(screen.getByText('Gestión de Canchas')).toBeInTheDocument();
     });
   });
 
   describe('Court Management (Canchas Tab)', () => {
-    it('displays courts list', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
-        expect(screen.getByText('Cancha Secundario')).toBeInTheDocument();
-      });
-    });
-
-    it('shows court status (Activa/Inactiva)', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
-      });
-
-      // Cancha Principal should show as active
+    it('lists the courts with their status', async () => {
+      await renderPanel();
+      expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
+      expect(screen.getByText('Cancha Secundario')).toBeInTheDocument();
       expect(screen.getByText('Activa')).toBeInTheDocument();
-      // Cancha Secundario should show as inactive
       expect(screen.getByText('Inactiva')).toBeInTheDocument();
     });
 
-    it('toggles court active state when switch is clicked', async () => {
+    it('deactivates an active court', async () => {
+      const { eq } = setupSupabase();
       const user = userEvent.setup();
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+      await renderPanel();
+
+      await user.click(screen.getByRole('button', { name: 'Desactivar' }));
 
       await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
+        expect(courtsTable.update).toHaveBeenCalledWith({ is_active: false });
       });
-
-      // Find the toggle button for Cancha Principal (should have bg-green-600)
-      const toggleButtons = screen.getAllByRole('button', { name: /Desactivar|Activar/ });
-      expect(toggleButtons.length).toBeGreaterThan(0);
-
-      // Click the first toggle (Cancha Principal - active)
-      await user.click(toggleButtons[0]);
-
-      await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
-      });
+      expect(eq).toHaveBeenCalledWith('id', 1);
+      expect(await screen.findByText('Cancha desactivada correctamente')).toBeInTheDocument();
+      expect(screen.getAllByText('Inactiva')).toHaveLength(2);
     });
 
-    it('opens edit mode when edit button is clicked', async () => {
+    it('activates an inactive court', async () => {
+      const { eq } = setupSupabase();
       const user = userEvent.setup();
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+      await renderPanel();
+
+      await user.click(screen.getByRole('button', { name: 'Activar' }));
 
       await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
+        expect(courtsTable.update).toHaveBeenCalledWith({ is_active: true });
       });
+      expect(eq).toHaveBeenCalledWith('id', 2);
+      expect(await screen.findByText('Cancha activada correctamente')).toBeInTheDocument();
+    });
 
-      // Find edit button
-      const editButton = screen.getByTitle('Editar nombre');
-      await user.click(editButton);
+    it('opens edit mode with the current name', async () => {
+      const user = userEvent.setup();
+      await renderPanel();
 
-      // Should show input field
+      await user.click(screen.getAllByTitle('Editar nombre')[0]);
+
       expect(screen.getByDisplayValue('Cancha Principal')).toBeInTheDocument();
-      expect(screen.getByText('Guardar')).toBeInTheDocument();
-      expect(screen.getByText('Cancelar')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Guardar' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
     });
 
-    it('saves court name when save is clicked', async () => {
+    it('saves a new court name', async () => {
+      const { eq } = setupSupabase();
       const user = userEvent.setup();
-      const mockUpdate = supabase.from('' as any).update as any;
+      await renderPanel();
 
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
-      });
-
-      // Click edit button
-      const editButton = screen.getByTitle('Editar nombre');
-      await user.click(editButton);
-
-      // Change name
+      await user.click(screen.getAllByTitle('Editar nombre')[0]);
       const input = screen.getByDisplayValue('Cancha Principal');
       await user.clear(input);
       await user.type(input, 'Cancha Modificada');
-
-      // Click save
-      const saveButton = screen.getByText('Guardar');
-      await user.click(saveButton);
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
 
       await waitFor(() => {
-        expect(mockUpdate).toHaveBeenCalled();
+        expect(courtsTable.update).toHaveBeenCalledWith({ name: 'Cancha Modificada' });
       });
+      expect(eq).toHaveBeenCalledWith('id', 1);
+      expect(await screen.findByText('Cancha Modificada')).toBeInTheDocument();
     });
 
-    it('cancels edit when cancel is clicked', async () => {
+    it('does not save an empty name', async () => {
       const user = userEvent.setup();
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+      await renderPanel();
 
-      await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
-      });
+      await user.click(screen.getAllByTitle('Editar nombre')[0]);
+      await user.clear(screen.getByDisplayValue('Cancha Principal'));
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
 
-      // Click edit button
-      const editButton = screen.getByTitle('Editar nombre');
-      await user.click(editButton);
+      expect(courtsTable.update).not.toHaveBeenCalled();
+    });
 
-      // Click cancel
-      const cancelButton = screen.getByText('Cancelar');
-      await user.click(cancelButton);
+    it('cancels the edit without saving', async () => {
+      const user = userEvent.setup();
+      await renderPanel();
 
-      // Input should be gone
+      await user.click(screen.getAllByTitle('Editar nombre')[0]);
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
       expect(screen.queryByDisplayValue('Cancha Principal')).not.toBeInTheDocument();
+      expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
+      expect(courtsTable.update).not.toHaveBeenCalled();
     });
 
-    it('adds new court when Agregar Cancha button is clicked', async () => {
+    it('adds a new court named after the next number', async () => {
       const user = userEvent.setup();
-      const mockInsert = supabase.from('' as any).insert as any;
-      mockInsert.mockResolvedValue({ data: { id: 3, name: 'Cancha 3', is_active: true, created_at: '2024-01-01' }, error: null });
+      await renderPanel();
 
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Cancha Principal')).toBeInTheDocument();
-      });
-
-      // Click add court button
-      const addButton = screen.getByText('Agregar Cancha');
-      await user.click(addButton);
+      await user.click(screen.getByRole('button', { name: 'Agregar Cancha' }));
 
       await waitFor(() => {
-        expect(mockInsert).toHaveBeenCalled();
+        expect(courtsTable.insert).toHaveBeenCalledWith({ name: 'Cancha 3', is_active: true });
       });
+      expect(await screen.findByText('Cancha agregada correctamente')).toBeInTheDocument();
+      expect(screen.getByText('Cancha 3')).toBeInTheDocument();
     });
 
-    it('shows empty state when no courts', async () => {
-      const mockSelect = vi.fn().mockResolvedValue({ data: [], error: null });
-      (supabase.from as any).mockReturnValue({
-        select: mockSelect,
-        insert: vi.fn(() => Promise.resolve({ data: null, error: null })),
-        update: vi.fn(() => Promise.resolve({ error: null })),
-      });
-
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('No hay canchas configuradas')).toBeInTheDocument();
-      });
+    it('shows an empty state when there are no courts', async () => {
+      setupSupabase({ courts: [] });
+      await renderPanel();
+      expect(screen.getByText('No hay canchas configuradas')).toBeInTheDocument();
     });
   });
 
   describe('Business Hours (Horarios Tab)', () => {
-    it('displays opening hour selector', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+    it('shows the selectors linked to their labels', async () => {
+      await renderPanel();
+      await openTab('Horarios');
 
-      await waitFor(() => {
-        expect(screen.getByText('Horarios')).toBeInTheDocument();
-      });
-
-      // Click Horarios tab
-      fireEvent.click(screen.getByText('Horarios'));
-
-      await waitFor(() => {
-        expect(screen.getByLabelText('Hora de Apertura')).toBeInTheDocument();
-      });
-    });
-
-    it('displays closing hour selector', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Horarios')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('Horarios'));
-
+      expect(screen.getByLabelText('Hora de Apertura')).toBeInTheDocument();
       expect(screen.getByLabelText('Hora de Cierre')).toBeInTheDocument();
-    });
-
-    it('displays slot duration selector', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Horarios')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('Horarios'));
-
-      expect(screen.getByLabelText('Duración de Turno (minutos)')).toBeInTheDocument();
-    });
-
-    it('displays buffer time selector', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Horarios')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('Horarios'));
-
+      expect(screen.getByLabelText('Duraci\u00f3n de Turno (minutos)')).toBeInTheDocument();
       expect(screen.getByLabelText('Tiempo de Buffer entre Turnos (minutos)')).toBeInTheDocument();
     });
 
-    it('shows default values: 07:00 - 22:00, 60 min slot, 0 min buffer', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+    it('shows the stored values: 07:00 - 22:00, 60 min slot, 0 min buffer', async () => {
+      await renderPanel();
+      await openTab('Horarios');
 
-      await waitFor(() => {
-        expect(screen.getByText('Horarios')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('Horarios'));
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('07:00')).toBeInTheDocument();
-      });
-      expect(screen.getByDisplayValue('22:00')).toBeInTheDocument();
-      expect(screen.getByDisplayValue('60')).toBeInTheDocument();
+      expect(screen.getByLabelText('Hora de Apertura')).toHaveDisplayValue('07:00');
+      expect(screen.getByLabelText('Hora de Cierre')).toHaveDisplayValue('22:00');
+      expect(screen.getByLabelText('Duraci\u00f3n de Turno (minutos)')).toHaveDisplayValue('60 minutos');
+      expect(screen.getByLabelText('Tiempo de Buffer entre Turnos (minutos)')).toHaveDisplayValue('0 minutos');
     });
 
-    it('has Guardar Horarios button', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+    it('falls back to the defaults when nothing is stored', async () => {
+      setupSupabase({ settings: [] });
+      await renderPanel();
+      await openTab('Horarios');
+
+      expect(screen.getByLabelText('Hora de Apertura')).toHaveDisplayValue('07:00');
+      expect(screen.getByLabelText('Hora de Cierre')).toHaveDisplayValue('22:00');
+    });
+
+    it('saves the business hours with the edited values', async () => {
+      const onSettingsChange = await renderPanel();
+      await openTab('Horarios');
+
+      fireEvent.change(screen.getByLabelText('Hora de Cierre'), { target: { value: '20' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Horarios' }));
 
       await waitFor(() => {
-        expect(screen.getByText('Horarios')).toBeInTheDocument();
+        expect(settingsTable.upsert).toHaveBeenCalledTimes(1);
       });
-
-      fireEvent.click(screen.getByText('Horarios'));
-
-      expect(screen.getByText('Guardar Horarios')).toBeInTheDocument();
+      const [rows, options] = settingsTable.upsert.mock.calls[0];
+      expect(options).toEqual({ onConflict: 'key' });
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ key: 'opening_hour', value: '7' }),
+          expect.objectContaining({ key: 'closing_hour', value: '20' }),
+          expect.objectContaining({ key: 'slot_duration', value: '60' }),
+          expect.objectContaining({ key: 'buffer_time', value: '0' }),
+        ])
+      );
+      expect(await screen.findByText('Configuraci\u00f3n guardada correctamente')).toBeInTheDocument();
+      expect(onSettingsChange).toHaveBeenCalled();
     });
   });
 
   describe('General Settings (General Tab)', () => {
-    it('displays club name field', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+    it('shows the stored values', async () => {
+      await renderPanel();
+      await openTab('General');
 
-      await waitFor(() => {
-        expect(screen.getByText('General')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('General'));
-
-      expect(screen.getByLabelText('Nombre del Club')).toBeInTheDocument();
+      expect(screen.getByLabelText('Nombre del Club')).toHaveValue('Club de Tenis Test');
+      expect(screen.getByLabelText('M\u00e1ximo D\u00edas de Anticipaci\u00f3n')).toHaveValue(30);
+      expect(screen.getByLabelText('Deposito por Defecto (S/)')).toHaveValue(20);
+      expect(screen.getByLabelText('Pol\u00edtica de Cancelaci\u00f3n')).toHaveValue('Cancelar 24h antes');
     });
 
-    it('displays max days advance field', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+    it('offers a light and a dark theme', async () => {
+      await renderPanel();
+      await openTab('General');
 
-      await waitFor(() => {
-        expect(screen.getByText('General')).toBeInTheDocument();
-      });
+      expect(screen.getByLabelText('Claro')).toBeChecked();
+      expect(screen.getByLabelText('Oscuro')).not.toBeChecked();
 
-      fireEvent.click(screen.getByText('General'));
-
-      expect(screen.getByLabelText('Máximo Días de Anticipación')).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Oscuro'));
+      expect(screen.getByLabelText('Oscuro')).toBeChecked();
     });
 
-    it('displays default deposit field', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+    it('saves the general settings', async () => {
+      const user = userEvent.setup();
+      await renderPanel();
+      await openTab('General');
+
+      const name = screen.getByLabelText('Nombre del Club');
+      await user.clear(name);
+      await user.type(name, 'Mi Club');
+      fireEvent.click(screen.getByLabelText('Oscuro'));
+      await user.click(screen.getByRole('button', { name: 'Guardar Configuraci\u00f3n' }));
 
       await waitFor(() => {
-        expect(screen.getByText('General')).toBeInTheDocument();
+        expect(settingsTable.upsert).toHaveBeenCalledTimes(1);
       });
-
-      fireEvent.click(screen.getByText('General'));
-
-      expect(screen.getByLabelText('Deposito por Defecto (S/)')).toBeInTheDocument();
-    });
-
-    it('displays cancellation policy textarea', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('General')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('General'));
-
-      expect(screen.getByLabelText('Política de Cancelación')).toBeInTheDocument();
-    });
-
-    it('displays theme toggle', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('General')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('General'));
-
-      expect(screen.getByText('Claro')).toBeInTheDocument();
-      expect(screen.getByText('Oscuro')).toBeInTheDocument();
-    });
-
-    it('has Guardar Configuración button', async () => {
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('General')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('General'));
-
-      expect(screen.getByText('Guardar Configuración')).toBeInTheDocument();
-    });
-  });
-
-  describe('Settings Persistence', () => {
-    it('loads settings on mount', async () => {
-      const mockSelect = vi.fn().mockImplementation((query: string) => {
-        if (query === 'courts') {
-          return Promise.resolve({ data: mockCourts, error: null });
-        }
-        if (query === '*') {
-          return Promise.resolve({ data: mockSettingsData, error: null });
-        }
-        return Promise.resolve({ data: [], error: null });
-      });
-
-      (supabase.from as any).mockReturnValue({
-        select: mockSelect,
-        update: vi.fn(() => Promise.resolve({ error: null })),
-        upsert: vi.fn(() => Promise.resolve({ error: null })),
-      });
-
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      await waitFor(() => {
-        expect(mockSelect).toHaveBeenCalled();
-      });
-
-      // Wait for loading to complete
-      await waitFor(() => {
-        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      });
-    });
-
-    it('shows loading spinner while fetching', () => {
-      const mockSelect = vi.fn().mockImplementation(() => 
-        new Promise(resolve => setTimeout(() => resolve({ data: [], error: null }), 100))
+      const [rows] = settingsTable.upsert.mock.calls[0];
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ key: 'club_name', value: 'Mi Club' }),
+          expect.objectContaining({ key: 'max_days_advance', value: '30' }),
+          expect.objectContaining({ key: 'default_deposit', value: '20' }),
+          expect.objectContaining({ key: 'cancellation_policy', value: 'Cancelar 24h antes' }),
+          expect.objectContaining({ key: 'theme', value: 'dark' }),
+        ])
       );
-
-      (supabase.from as any).mockReturnValue({
-        select: mockSelect,
-        update: vi.fn(() => Promise.resolve({ error: null })),
-        upsert: vi.fn(() => Promise.resolve({ error: null })),
-      });
-
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
-
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
     });
   });
 
   describe('Alert Notifications', () => {
-    it('shows success message after saving', async () => {
-      const user = userEvent.setup();
-      const mockUpsert = vi.fn().mockResolvedValue({ error: null });
-      (supabase.from as any).mockReturnValue({
-        select: vi.fn()
-          .mockImplementation((query: string) => {
-            if (query === 'courts') return Promise.resolve({ data: mockCourts, error: null });
-            return Promise.resolve({ data: mockSettingsData, error: null });
-          }),
-        update: vi.fn(() => Promise.resolve({ error: null })),
-        upsert: mockUpsert,
-      });
+    it('shows a success alert after saving', async () => {
+      await renderPanel();
+      await openTab('Horarios');
 
-      render(<SettingsPanel onSettingsChange={mockOnSettingsChange} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Horarios' }));
 
-      await waitFor(() => {
-        expect(screen.getByText('Horarios')).toBeInTheDocument();
-      });
+      expect(await screen.findByText('Configuraci\u00f3n guardada correctamente')).toBeInTheDocument();
+    });
 
-      // Click Horarios tab
-      fireEvent.click(screen.getByText('Horarios'));
+    it('shows an error alert when saving fails', async () => {
+      settingsTable.upsert.mockResolvedValue({ error: new Error('nope') });
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await renderPanel();
+      await openTab('Horarios');
 
-      // Click save
-      await user.click(screen.getByText('Guardar Horarios'));
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Horarios' }));
 
-      await waitFor(() => {
-        expect(mockUpsert).toHaveBeenCalled();
-      });
+      expect(await screen.findByText('Error al guardar la configuraci\u00f3n')).toBeInTheDocument();
+      consoleError.mockRestore();
     });
   });
 });

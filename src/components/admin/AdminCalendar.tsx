@@ -10,7 +10,8 @@ import {
   getDayName,
   getShortMonthName,
   formatHourTo12Hour,
-  formatDateToDD_MM_AAAA
+  formatDateToDD_MM_AAAA,
+  parseLocalDate
 } from '@/lib/dateUtils';
 import type { Reservation, Court, ReservationStatus } from '@/types';
 import { useBlockedSlots } from '@/hooks';
@@ -491,7 +492,7 @@ const AdminCalendar: React.FC = () => {
       {selectedDate && (
         <div className="bg-white rounded-xl shadow-sm p-4">
           <h3 className="font-semibold text-gray-900 mb-4">
-            Detalles del {getDayName(new Date(selectedDate))} {formatDateToDD_MM_AAAA(selectedDate)}
+            Detalles del {getDayName(parseLocalDate(selectedDate))} {formatDateToDD_MM_AAAA(selectedDate)}
           </h3>
 
           {/* Time slots for selected day */}
@@ -680,7 +681,7 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
 
   const paymentStatusConfig: Record<string, { label: string; className: string }> = {
     pending: { label: 'Pendiente', className: 'bg-yellow-100 text-yellow-800' },
-    voucher_received: { label: 'Voucher Recibido', className: 'bg-blue-100 text-blue-800' },
+    voucher_received: { label: 'Comprobante Recibido', className: 'bg-blue-100 text-blue-800' },
     paid: { label: 'Pagada', className: 'bg-green-100 text-green-800' },
     rejected: { label: 'Rechazada', className: 'bg-red-100 text-red-800' },
     refunded: { label: 'Reembolsada', className: 'bg-gray-100 text-gray-800' },

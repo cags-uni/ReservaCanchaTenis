@@ -4,7 +4,7 @@
 const serwistConfig = {
   globPatterns: ['**/*.{js,jsx,ts,tsx,css,html,ico,png,svg,woff2}'],
   manifest: {
-    name: 'Club Leoncio Prado Tenis',
+    name: 'Club de Tenis Leoncio Prado',
     short_name: 'Tenis Leoncio',
     description: 'Sistema de Reservas de Canchas de Tenis',
     theme_color: '#2D5A27',

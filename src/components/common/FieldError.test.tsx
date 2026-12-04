@@ -29,9 +29,11 @@ describe('FieldError Component', () => {
   });
 
   it('should include error icon', () => {
-    render(<FieldError error="Error message" />);
-    const svg = screen.getByRole('img', { hidden: true });
+    const { container } = render(<FieldError error="Error message" />);
+    // Decorative icon: present but hidden from assistive technology
+    const svg = container.querySelector('svg');
     expect(svg).toBeInTheDocument();
+    expect(svg).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('should have correct classes', () => {
@@ -42,6 +44,7 @@ describe('FieldError Component', () => {
 
   it('should have correct id when custom id is provided', () => {
     render(<FieldError error="Error" id="custom-id" />);
-    expect(screen.getByText('Error')).toHaveAttribute('id', 'custom-id');
+    // The id is on the <p role="alert">, not on the inner <span>
+    expect(screen.getByRole('alert')).toHaveAttribute('id', 'custom-id');
   });
 });

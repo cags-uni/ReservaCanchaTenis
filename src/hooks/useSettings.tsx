@@ -1,6 +1,7 @@
 import { useContext, createContext, useEffect, useState, ReactNode, useCallback } from 'react';
 import type { FareRange } from '@/types';
 import { supabase } from '@/lib/supabase';
+import { DEFAULT_CLUB_NAME } from '@/lib/club';
 
 // ============================================
 // App Settings Interface
@@ -64,7 +65,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   slot_duration: 60,
   buffer_time: 0,
   fare_ranges: [],
-  club_name: 'Club Leoncio Prado Tenis',
+  club_name: DEFAULT_CLUB_NAME,
   address: '',
   phone: '',
   email: '',

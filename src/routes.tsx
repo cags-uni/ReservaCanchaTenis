@@ -1,9 +1,10 @@
 import { ReactNode, lazy, Suspense } from 'react';
-import { RouteObject } from 'react-router-dom';
+import { Navigate, RouteObject } from 'react-router-dom';
 import { UserRole } from './types';
 import { AdminDashboard, PendingRequests, AdminCalendar, PaymentManagement, AuditLogViewer } from './components';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import LoadingPage from './components/common/LoadingPage';
+import { CLUB_NAME } from './lib/club';
 
 // ============================================
 // Lazy Loaded Pages for Code Splitting
@@ -13,7 +14,6 @@ import LoadingPage from './components/common/LoadingPage';
  * Lazy-loaded page components to enable code splitting.
  * Each page will be loaded on demand, reducing initial bundle size.
  */
-const HomePage = lazy(() => import('@/pages/HomePage'));
 const CalendarPage = lazy(() => import('@/pages/CalendarPage'));
 const ReservationPage = lazy(() => import('@/pages/ReservationPage'));
 const MyReservationsPage = lazy(() => import('@/pages/MyReservationsPage'));
@@ -85,8 +85,8 @@ export const RouteParams = {
  * Complete route configuration for the application
  * 
  * Route Structure:
- * - Public routes: /, /login, /register
- * - Protected client routes: /calendar, /reservation, /my-reservations, /settings
+ * - Public routes: / (calendar), /login, /register
+ * - Protected client routes: /reservation, /my-reservations, /settings
  * - Admin routes: /admin/* (with nested routes)
  */
 export const routes: AppRoute[] = [
@@ -98,13 +98,13 @@ export const routes: AppRoute[] = [
     path: '/',
     element: (
       <LazyRoute>
-        <HomePage />
+        <CalendarPage />
       </LazyRoute>
     ),
     index: true,
     meta: {
-      title: 'Club Leoncio Prado Tenis',
-      description: 'Sistema de reservas de canchas de tenis',
+      title: CLUB_NAME,
+      description: 'Elige el d\u00eda y reserva tu cancha de tenis',
     },
   },
   
@@ -146,9 +146,7 @@ export const routes: AppRoute[] = [
     path: '/calendar',
     element: (
       <LazyRoute>
-        <ProtectedRoute>
-          <CalendarPage />
-        </ProtectedRoute>
+        <Navigate to="/" replace />
       </LazyRoute>
     ),
     meta: {
@@ -245,7 +243,7 @@ export const routes: AppRoute[] = [
         element: <PaymentManagement />,
         meta: {
           title: 'Gestión de Pagos',
-          description: 'Administrar pagos y vouchers',
+          description: 'Administrar pagos y comprobantes',
         },
       },
       {
@@ -353,7 +351,7 @@ export const getPageTitle = (
   };
 
   const route = findRoute(routes);
-  if (!route?.meta?.title) return 'Club Leoncio Prado Tenis';
+  if (!route?.meta?.title) return CLUB_NAME;
 
   // Replace any dynamic params in title
   let title = route.meta.title;

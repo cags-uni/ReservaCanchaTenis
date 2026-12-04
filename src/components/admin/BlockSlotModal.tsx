@@ -4,6 +4,7 @@ import Button from '../common/Button';
 import { Court } from '@/types';
 import { supabase } from '@/lib/supabase';
 import { blockSlot } from '@/api/reservation';
+import { getTodayInLima } from '@/lib/dateUtils';
 
 // ============================================
 // Types
@@ -25,7 +26,8 @@ export interface BlockSlotData {
 interface BlockSlotModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onBlock: (data: BlockSlotData) => Promise<void>;
+  /** Called after at least one slot was blocked */
+  onSuccess?: () => void;
   courts: Court[];
   defaultDate?: string;
   defaultCourtId?: number;
@@ -36,13 +38,17 @@ interface BlockSlotModalProps {
 // Constants
 // ============================================
 
-const HOURS = Array.from({ length: 15 }, (_, i) => i + 7); // 7:00 to 21:00
+const HOURS = Array.from({ length: 15 }, (_, i) => i + 7); // start: 7:00 to 21:00
+const END_HOURS = Array.from({ length: 15 }, (_, i) => i + 8); // end: 8:00 to 22:00
+
+/** Upper bound of slots blocked in one operation (each one is a request) */
+const MAX_SLOTS = 200;
 
 const BLOCK_TYPE_OPTIONS: { value: BlockType; label: string; description: string }[] = [
   { value: 'single', label: 'Una vez', description: 'Bloquear solo la fecha seleccionada' },
-  { value: 'daily', label: 'Diario', description: 'Bloquear todos los días en el rango de fechas' },
-  { value: 'weekly', label: 'Semanal', description: 'Bloquear el mismo día cada semana' },
-  { value: 'until', label: 'Hasta fecha', description: 'Bloquear desde hoy hasta la fecha fin' },
+  { value: 'daily', label: 'Diario', description: 'Bloquear todos los días entre la fecha de inicio y la final' },
+  { value: 'weekly', label: 'Semanal', description: 'Bloquear el mismo día de la semana hasta la fecha final' },
+  { value: 'until', label: 'Hasta fecha', description: 'Bloquear todos los días hasta la fecha final' },
 ];
 
 const COURT_ALL_VALUE = 'all';
@@ -65,9 +71,32 @@ function formatDate(dateStr: string): string {
   });
 }
 
+interface SlotToBlock {
+  courtId: number;
+  date: string;
+  hour: number;
+}
+
+const slotKey = (s: SlotToBlock) => `${s.courtId}|${s.date}|${s.hour}`;
+
+/** Dates (YYYY-MM-DD) affected by a block, according to its type. */
+export function expandBlockDates(type: BlockType, start: string, end?: string): string[] {
+  if (type === 'single' || !end) return [start];
+  const step = type === 'weekly' ? 7 : 1;
+  const dates: string[] = [];
+  const cursor = new Date(`${start}T00:00:00Z`);
+  const last = new Date(`${end}T00:00:00Z`);
+  // Guard against absurd ranges; the caller rejects them by slot count anyway
+  while (cursor <= last && dates.length <= MAX_SLOTS) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + step);
+  }
+  return dates;
+}
+
 function getMinDate(): string {
-  const today = new Date();
-  return today.toISOString().split('T')[0];
+  // Lima calendar day (toISOString() is UTC and flips to tomorrow after 7 pm)
+  return getTodayInLima();
 }
 
 // ============================================
@@ -77,7 +106,7 @@ function getMinDate(): string {
 const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
   isOpen,
   onClose,
-  onBlock,
+  onSuccess,
   courts,
   defaultDate,
   defaultCourtId,
@@ -116,69 +145,29 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
     }
   }, [isOpen, defaultDate, defaultCourtId, defaultHour]);
 
-  // Check for conflicting reservations
-  const checkConflicts = useCallback(async () => {
-    try {
-      const courtIds = courtId === COURT_ALL_VALUE
-        ? courts.map(c => c.id)
-        : [courtId as number];
-
-      const start = new Date(date + 'T00:00:00');
-      const end = new Date(date + 'T00:00:00');
-
-      if (blockType === 'until' && endDate) {
-        end.setDate(end.getDate() + 7); // Check one week ahead for recurring
-      }
-
-      let query = supabase
-        .from('reservations')
-        .select('id, customer_name, date, start_hour, court_id')
-        .gte('date', date)
-        .lte('date', blockType === 'until' && endDate ? endDate : date)
-        .in('court_id', courtIds)
-        .not('status', 'eq', 'rejected');
-
-      const { data, error: fetchError } = await query;
-
-      if (fetchError) {
-        console.error('Error checking conflicts:', fetchError);
-        return;
-      }
-
-      if (data && data.length > 0) {
-        const conflicts = data.map(r => {
-          const court = courts.find(c => c.id === r.court_id);
-          return `${r.customer_name} - ${court?.name ?? 'Cancha'} - ${r.date} ${r.start_hour}:00`;
-        });
-        setConflictingReservations(conflicts);
-      }
-    } catch (err) {
-      console.error('Error checking conflicts:', err);
-    }
-  }, [courtId, date, endDate, blockType, courts]);
-
-  // Run conflict check when submitting
+  // A change in the selection invalidates a previous conflict check
   useEffect(() => {
-    if (isOpen && !checkedConflicts && error === null) {
-      // Will check on submit
-    }
-  }, [isOpen, checkedConflicts, error]);
+    setCheckedConflicts(false);
+    setConflictingReservations([]);
+  }, [courtId, date, endDate, startHour, endHour, blockType]);
 
   // Validation
   const validateForm = useCallback((): string | null => {
     if (!date) return 'La fecha es obligatoria';
     if (!reason.trim()) return 'El motivo del bloqueo es obligatorio';
     if (startHour >= endHour) return 'La hora de inicio debe ser menor a la hora de fin';
-    if (blockType === 'until' && !endDate) return 'La fecha final es obligatoria para bloques "Hasta fecha"';
-    if (endDate && new Date(endDate) < new Date(date)) {
+    if (blockType !== 'single' && !endDate) {
+      return 'La fecha final es obligatoria para bloqueos repetidos';
+    }
+    if (endDate && endDate < date) {
       return 'La fecha final no puede ser anterior a la fecha de inicio';
     }
     return null;
   }, [date, endDate, startHour, endHour, blockType, reason]);
 
   // Handle form submission
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
 
     const validationError = validateForm();
     if (validationError) {
@@ -186,55 +175,94 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
       return;
     }
 
+    const dates = expandBlockDates(blockType, date, endDate);
+    const courtIds = courtId === COURT_ALL_VALUE ? courts.map((c) => c.id) : [courtId];
+    const slots: SlotToBlock[] = [];
+    for (const d of dates) {
+      for (const c of courtIds) {
+        for (let h = startHour; h < endHour; h++) slots.push({ courtId: c, date: d, hour: h });
+      }
+    }
+
+    if (slots.length === 0) {
+      setError('No hay horarios para bloquear con la selecci\u00f3n actual.');
+      return;
+    }
+    if (slots.length > MAX_SLOTS) {
+      setError(
+        `La selecci\u00f3n genera ${slots.length} horarios. El m\u00e1ximo por bloqueo es ${MAX_SLOTS}; reduce el rango.`
+      );
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
 
     try {
-      // Check for conflicts first
-      await checkConflicts();
-      setCheckedConflicts(true);
+      // Slots that already have an active reservation or block cannot be blocked
+      const { data: existing, error: fetchError } = await supabase
+        .from('reservations')
+        .select('court_id, date, start_hour, customer_name')
+        .gte('date', dates[0])
+        .lte('date', dates[dates.length - 1])
+        .in('court_id', courtIds)
+        .neq('status', 'rejected');
 
-      if (conflictingReservations.length > 0 && !confirm(
-        `Hay ${conflictingReservations.length} reservas en este horario.\n¿Deseas continuar y notificar a los usuarios afectados?`
-      )) {
-        setIsLoading(false);
+      if (fetchError) throw new Error('No se pudo verificar la disponibilidad. Intenta de nuevo.');
+
+      const taken = new Map<string, string>();
+      for (const r of existing ?? []) {
+        taken.set(`${r.court_id}|${r.date}|${r.start_hour}`, r.customer_name as string);
+      }
+
+      const occupied = slots.filter((s) => taken.has(slotKey(s)));
+      const free = slots.filter((s) => !taken.has(slotKey(s)));
+
+      // First submit only reports the conflicts; the second one confirms skipping them
+      if (occupied.length > 0 && !checkedConflicts) {
+        setConflictingReservations(
+          occupied.map((s) => {
+            const court = courts.find((c) => c.id === s.courtId);
+            return `${court?.name ?? `Cancha ${s.courtId}`} - ${s.date} ${formatHour(s.hour)} (${taken.get(slotKey(s))})`;
+          })
+        );
+        setCheckedConflicts(true);
         return;
       }
 
-      const blockData: BlockSlotData = {
-        courtId,
-        date,
-        endDate: blockType === 'until' ? endDate : undefined,
-        startHour,
-        endHour,
-        blockType,
-        reason: reason.trim(),
-        notes: notes.trim() || undefined,
-      };
-
-      // Use the API function with audit logging
-      const result = await blockSlot({
-        courtId: blockData.courtId,
-        date: blockData.date,
-        startHour: blockData.startHour,
-        endHour: blockData.endHour,
-        reason: blockData.reason,
-        notes: blockData.notes,
-      });
-
-      if (!result.success) {
-        throw new Error(result.error || 'Error al bloquear el horario');
+      if (free.length === 0) {
+        setError('Todos los horarios seleccionados ya est\u00e1n ocupados.');
+        return;
       }
 
+      let blocked = 0;
+      for (const slot of free) {
+        const result = await blockSlot({
+          courtId: slot.courtId,
+          date: slot.date,
+          startHour: slot.hour,
+          endHour: slot.hour + 1,
+          reason: reason.trim(),
+          notes: notes.trim() || undefined,
+        });
+
+        if (!result.success) {
+          if (blocked > 0) onSuccess?.();
+          throw new Error(
+            `${result.error || 'Error al bloquear el horario'} (se bloquearon ${blocked} de ${free.length}).`
+          );
+        }
+        blocked++;
+      }
+
+      onSuccess?.();
       onClose();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Error al bloquear el horario';
-      setError(message);
+      setError(err instanceof Error ? err.message : 'Error al bloquear el horario');
     } finally {
       setIsLoading(false);
     }
   };
-
   // Handle court selection change
   const handleCourtChange = (value: string) => {
     if (value === COURT_ALL_VALUE) {
@@ -270,7 +298,9 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
             isLoading={isLoading}
             disabled={isLoading}
           >
-            Bloquear horario
+            {checkedConflicts && conflictingReservations.length > 0
+              ? 'Bloquear los demás'
+              : 'Bloquear horario'}
           </Button>
         </>
       }
@@ -315,7 +345,7 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
             />
           </div>
 
-          {(blockType === 'until') && (
+          {blockType !== 'single' && (
             <div>
               <label htmlFor="endDate" className="label">
                 Fecha final *
@@ -366,7 +396,7 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
               onChange={(e) => setEndHour(parseInt(e.target.value, 10))}
               disabled={isLoading}
             >
-              {HOURS.filter(h => h > startHour).map((hour) => (
+              {END_HOURS.filter(h => h > startHour).map((hour) => (
                 <option key={hour} value={hour}>
                   {formatHour(hour)}
                 </option>
@@ -476,10 +506,10 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
               </svg>
               <div>
                 <h4 className="font-medium text-yellow-800">
-                  Reservas existentes en este horario
+                  Horarios ya ocupados
                 </h4>
                 <p className="text-sm text-yellow-700 mt-1 mb-2">
-                  Las siguientes reservas se verán afectadas por este bloqueo:
+                  Estos horarios ya están ocupados y se omitirán al bloquear:
                 </p>
                 <ul className="text-sm text-yellow-700 list-disc list-inside max-h-32 overflow-y-auto">
                   {conflictingReservations.map((conflict, index) => (

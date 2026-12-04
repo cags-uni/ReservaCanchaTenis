@@ -116,6 +116,16 @@ export function utcToLocal(utcString: string): LocalDateTime {
 }
 
 /**
+ * Parse a "YYYY-MM-DD" string as a LOCAL date (midnight, local time).
+ * new Date("2026-06-17") reads it as UTC midnight, which is the previous day
+ * in Lima, so dates coming from the database must not be parsed that way.
+ */
+export function parseLocalDate(dateString: string): Date {
+  const [year, month, day] = dateString.slice(0, 10).split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+/**
  * Get the current date in Lima timezone as YYYY-MM-DD
  */
 export function getTodayInLima(): string {

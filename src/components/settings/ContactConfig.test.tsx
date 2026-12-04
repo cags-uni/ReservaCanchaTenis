@@ -1,27 +1,31 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ContactConfig from './ContactConfig';
-import { supabase } from '@/lib/supabase';
 
-// Mock Supabase
+// settings -> select('key, value') | upsert(rows, { onConflict: 'key' })
+// storage  -> storage.from('public').upload(path, file, opts) / getPublicUrl(path)
+const mocks = vi.hoisted(() => {
+  const settingsTable = { select: vi.fn(), upsert: vi.fn() };
+  const bucket = { upload: vi.fn(), getPublicUrl: vi.fn() };
+  return {
+    settingsTable,
+    bucket,
+    from: vi.fn(() => settingsTable),
+    storageFrom: vi.fn(() => bucket),
+  };
+});
+
 vi.mock('@/lib/supabase', () => ({
   supabase: {
-    from: vi.fn(() => ({
-      select: vi.fn(() => Promise.resolve({ data: [], error: null })),
-      upsert: vi.fn(() => Promise.resolve({ error: null })),
-    })),
-    storage: vi.fn(() => ({
-      from: vi.fn(() => ({
-        upload: vi.fn(() => Promise.resolve({ error: null })),
-        getPublicUrl: vi.fn(() => ({ data: { publicUrl: 'https://example.com/qr.png' } })),
-      })),
-    })),
+    from: mocks.from,
+    storage: { from: mocks.storageFrom },
   },
 }));
 
-// Mock data
-const mockSettingsData = [
+const { settingsTable, bucket } = mocks;
+
+const savedSettings = [
   { key: 'club_name', value: 'Club de Tenis Test' },
   { key: 'club_address', value: 'Av. Test 123' },
   { key: 'club_phone', value: '+51 999 999 999' },
@@ -29,7 +33,7 @@ const mockSettingsData = [
   { key: 'yape_number', value: '999999999' },
   { key: 'yape_qr_url', value: 'https://example.com/qr.png' },
   { key: 'plin_number', value: '888888888' },
-  { key: 'bank_name', value: 'Banco de la Nación' },
+  { key: 'bank_name', value: 'Banco de la Naci\u00f3n' },
   { key: 'bank_account_number', value: '123-4567890' },
   { key: 'bank_cci', value: '002-123-456789' },
   { key: 'facebook_url', value: 'https://facebook.com/test' },
@@ -40,654 +44,319 @@ const mockSettingsData = [
   { key: 'operating_hours_sunday', value: '08:00 - 18:00' },
 ];
 
-describe('ContactConfig', () => {
-  const mockOnPreviewUpdate = vi.fn();
+type SectionName = 'Informaci\u00f3n del Club' | 'Cuentas de Pago' | 'Redes Sociales' | 'Horario de Atenci\u00f3n';
 
+const renderConfig = async (props: React.ComponentProps<typeof ContactConfig> = {}) => {
+  const view = render(<ContactConfig {...props} />);
+  await screen.findByText('Configuraci\u00f3n de Contacto');
+  return view;
+};
+
+const openSection = (name: SectionName) => {
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+};
+
+describe('ContactConfig', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockOnPreviewUpdate.mockClear();
-
-    (supabase.from as any).mockImplementation((table: string) => ({
-      select: vi.fn(() => Promise.resolve({ data: mockSettingsData, error: null })),
-      upsert: vi.fn(() => Promise.resolve({ error: null })),
-    }));
+    settingsTable.select.mockResolvedValue({ data: savedSettings, error: null });
+    settingsTable.upsert.mockResolvedValue({ error: null });
+    bucket.upload.mockResolvedValue({ error: null });
+    bucket.getPublicUrl.mockReturnValue({ data: { publicUrl: 'https://example.com/new-qr.png' } });
   });
 
   afterEach(() => {
     cleanup();
   });
 
+  describe('Loading', () => {
+    it('shows an accessible spinner while fetching', async () => {
+      let resolveSelect: (value: unknown) => void = () => {};
+      settingsTable.select.mockReturnValue(new Promise((resolve) => (resolveSelect = resolve)));
+
+      render(<ContactConfig />);
+      expect(screen.getByRole('status', { name: /cargando/i })).toBeInTheDocument();
+
+      resolveSelect({ data: savedSettings, error: null });
+      await screen.findByText('Configuraci\u00f3n de Contacto');
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('reads the key/value pairs from the settings table', async () => {
+      await renderConfig();
+      expect(mocks.from).toHaveBeenCalledWith('settings');
+      expect(settingsTable.select).toHaveBeenCalledWith('key, value');
+    });
+
+    it('shows an error when the settings cannot be loaded', async () => {
+      settingsTable.select.mockResolvedValue({ data: null, error: new Error('boom') });
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      render(<ContactConfig />);
+      expect(await screen.findByText('Error al cargar la configuraci\u00f3n')).toBeInTheDocument();
+      consoleError.mockRestore();
+    });
+
+    it('keeps the default hours for keys that are not stored yet', async () => {
+      settingsTable.select.mockResolvedValue({ data: [], error: null });
+      await renderConfig();
+      openSection('Horario de Atenci\u00f3n');
+
+      expect(screen.getByLabelText('Lunes a Viernes')).toHaveValue('07:00 - 22:00');
+      expect(screen.getByLabelText('S\u00e1bado')).toHaveValue('08:00 - 20:00');
+      expect(screen.getByLabelText('Domingo')).toHaveValue('08:00 - 18:00');
+    });
+
+    it('reports the loaded settings through onPreviewUpdate', async () => {
+      const onPreviewUpdate = vi.fn();
+      await renderConfig({ onPreviewUpdate });
+      expect(onPreviewUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ club_name: 'Club de Tenis Test', yape_number: '999999999' })
+      );
+    });
+  });
+
   describe('Initial Render', () => {
-    it('renders title "Configuración de Contacto"', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Configuración de Contacto')).toBeInTheDocument();
-      });
+    it('has the four sections and starts on the club information', async () => {
+      await renderConfig();
+      for (const name of ['Informaci\u00f3n del Club', 'Cuentas de Pago', 'Redes Sociales', 'Horario de Atenci\u00f3n']) {
+        expect(screen.getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
+      }
+      expect(screen.getByLabelText('Nombre del Club')).toBeInTheDocument();
     });
 
-    it('has four section tabs', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('🏢 Información del Club')).toBeInTheDocument();
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-        expect(screen.getByText('📱 Redes Sociales')).toBeInTheDocument();
-        expect(screen.getByText('🕐 Horario de Atención')).toBeInTheDocument();
-      });
-    });
-
-    it('defaults to business section', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByLabelText('Nombre del Club')).toBeInTheDocument();
-      });
-    });
-
-    it('has Guardar Cambios button', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Guardar Cambios')).toBeInTheDocument();
-      });
-    });
-
-    it('has preview mode toggle', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
+    it('has the save button and the preview toggle', async () => {
+      await renderConfig();
+      expect(screen.getByRole('button', { name: 'Guardar Cambios' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Vista previa')).not.toBeChecked();
     });
   });
 
   describe('Business Information Section', () => {
-    it('displays club name field', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByLabelText('Nombre del Club')).toBeInTheDocument();
-      });
+    it('shows the saved values in labelled fields', async () => {
+      await renderConfig();
+      expect(screen.getByLabelText('Nombre del Club')).toHaveValue('Club de Tenis Test');
+      expect(screen.getByLabelText('Direcci\u00f3n')).toHaveValue('Av. Test 123');
+      expect(screen.getByLabelText('Tel\u00e9fono')).toHaveValue('+51 999 999 999');
+      expect(screen.getByLabelText('Correo Electr\u00f3nico')).toHaveValue('test@club.com');
     });
 
-    it('displays address field', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByLabelText('Dirección')).toBeInTheDocument();
-      });
-    });
-
-    it('displays phone field', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByLabelText('Teléfono')).toBeInTheDocument();
-      });
-    });
-
-    it('displays email field', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByLabelText('Correo Electrónico')).toBeInTheDocument();
-      });
-    });
-
-    it('loads saved club name', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('Club de Tenis Test')).toBeInTheDocument();
-      });
-    });
-
-    it('loads saved address', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('Av. Test 123')).toBeInTheDocument();
-      });
-    });
-
-    it('loads saved phone', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('+51 999 999 999')).toBeInTheDocument();
-      });
-    });
-
-    it('loads saved email', async () => {
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('test@club.com')).toBeInTheDocument();
-      });
+    it('lets the admin edit a field', async () => {
+      const user = userEvent.setup();
+      await renderConfig();
+      const name = screen.getByLabelText('Nombre del Club');
+      await user.clear(name);
+      await user.type(name, 'Otro Club');
+      expect(name).toHaveValue('Otro Club');
     });
   });
 
   describe('Payment Accounts Section', () => {
-    it('displays Yape section', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💰 Yape')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        expect(screen.getByLabelText('Número de Yape')).toBeInTheDocument();
-      });
+    beforeEach(async () => {
+      await renderConfig();
+      openSection('Cuentas de Pago');
     });
 
-    it('displays Plin section', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        expect(screen.getByText('📲 Plin')).toBeInTheDocument();
-        expect(screen.getByLabelText('Número de Plin')).toBeInTheDocument();
-      });
+    it('shows the Yape, Plin and bank transfer groups', () => {
+      expect(screen.getByRole('heading', { name: /Yape/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Plin/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Transferencia Bancaria/ })).toBeInTheDocument();
     });
 
-    it('displays Bank Transfer section', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        expect(screen.getByText('🏦 Transferencia Bancaria')).toBeInTheDocument();
-      });
+    it('shows the saved account data', () => {
+      expect(screen.getByLabelText('N\u00famero de Yape')).toHaveValue('999999999');
+      expect(screen.getByLabelText('N\u00famero de Plin')).toHaveValue('888888888');
+      expect(screen.getByLabelText('Banco')).toHaveValue('Banco de la Naci\u00f3n');
+      expect(screen.getByLabelText('N\u00famero de Cuenta')).toHaveValue('123-4567890');
+      expect(screen.getByLabelText(/CCI/)).toHaveValue('002-123-456789');
     });
 
-    it('displays bank name field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      expect(screen.getByLabelText('Banco')).toBeInTheDocument();
+    it('shows the saved Yape QR and a way to upload another', () => {
+      expect(screen.getByAltText('QR Yape')).toHaveAttribute('src', 'https://example.com/qr.png');
+      expect(screen.getByLabelText('Subir QR')).toHaveAttribute('type', 'file');
     });
 
-    it('displays bank account number field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      expect(screen.getByLabelText('Número de Cuenta')).toBeInTheDocument();
-    });
-
-    it('displays CCI field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      expect(screen.getByLabelText('CCI (Código de Cuenta Interbancaria)')).toBeInTheDocument();
-    });
-
-    it('has QR code upload for Yape', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        expect(screen.getByText('Código QR')).toBeInTheDocument();
-        expect(screen.getByText('Subir QR')).toBeInTheDocument();
-      });
-    });
-
-    it('loads saved Yape number', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('999999999')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Social Media Section', () => {
-    it('displays WhatsApp field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('📱 Redes Sociales')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('📱 Redes Sociales'));
-
-      expect(screen.getByLabelText('WhatsApp')).toBeInTheDocument();
-    });
-
-    it('displays Facebook field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('📱 Redes Sociales')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('📱 Redes Sociales'));
-
-      expect(screen.getByLabelText('Facebook')).toBeInTheDocument();
-    });
-
-    it('displays Instagram field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('📱 Redes Sociales')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('📱 Redes Sociales'));
-
-      expect(screen.getByLabelText('Instagram')).toBeInTheDocument();
-    });
-
-    it('loads saved WhatsApp number', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('📱 Redes Sociales')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('📱 Redes Sociales'));
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('+51 999 888 777')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Operating Hours Section', () => {
-    it('displays weekday hours field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('🕐 Horario de Atención')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('🕐 Horario de Atención'));
-
-      expect(screen.getByLabelText('Lunes a Viernes')).toBeInTheDocument();
-    });
-
-    it('displays saturday hours field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('🕐 Horario de Atención')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('🕐 Horario de Atención'));
-
-      expect(screen.getByLabelText('Sábado')).toBeInTheDocument();
-    });
-
-    it('displays sunday hours field', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('🕐 Horario de Atención')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('🕐 Horario de Atención'));
-
-      expect(screen.getByLabelText('Domingo')).toBeInTheDocument();
-    });
-
-    it('loads saved weekday hours', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('🕐 Horario de Atención')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('🕐 Horario de Atención'));
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('07:00 - 22:00')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Saving Settings', () => {
-    it('saves settings when Guardar Cambios is clicked', async () => {
-      const user = userEvent.setup();
-      const mockUpsert = vi.fn().mockResolvedValue({ error: null });
-      (supabase.from as any).mockImplementation((table: string) => ({
-        select: vi.fn(() => Promise.resolve({ data: mockSettingsData, error: null })),
-        upsert: mockUpsert,
-      }));
-
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Guardar Cambios')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('Guardar Cambios'));
-
-      await waitFor(() => {
-        expect(mockUpsert).toHaveBeenCalled();
-      });
-    });
-
-    it('shows success message after saving', async () => {
-      const user = userEvent.setup();
-      const mockUpsert = vi.fn().mockResolvedValue({ error: null });
-      (supabase.from as any).mockImplementation((table: string) => ({
-        select: vi.fn(() => Promise.resolve({ data: mockSettingsData, error: null })),
-        upsert: mockUpsert,
-      }));
-
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Guardar Cambios')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('Guardar Cambios'));
-
-      await waitFor(() => {
-        expect(screen.getByText('Configuración guardada correctamente')).toBeInTheDocument();
-      });
-    });
-
-    it('shows error message on save failure', async () => {
-      const user = userEvent.setup();
-      const mockUpsert = vi.fn().mockResolvedValue({ error: { message: 'Save failed' } });
-      (supabase.from as any).mockImplementation((table: string) => ({
-        select: vi.fn(() => Promise.resolve({ data: mockSettingsData, error: null })),
-        upsert: mockUpsert,
-      }));
-
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Guardar Cambios')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('Guardar Cambios'));
-
-      await waitFor(() => {
-        expect(screen.getByText('Error al guardar la configuración')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Preview Mode', () => {
-    it('shows preview section when toggle is enabled', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
-
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista Previa en Página Principal')).toBeInTheDocument();
-      });
-    });
-
-    it('displays club name in preview', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
-
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
-
-      await waitFor(() => {
-        expect(screen.getByText('Club de Tenis Test')).toBeInTheDocument();
-      });
-    });
-
-    it('displays address in preview', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
-
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
-
-      await waitFor(() => {
-        expect(screen.getByText('📍 Dirección:')).toBeInTheDocument();
-        expect(screen.getByText('Av. Test 123')).toBeInTheDocument();
-      });
-    });
-
-    it('displays phone in preview', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
-
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
-
-      await waitFor(() => {
-        expect(screen.getByText('📞 Teléfono:')).toBeInTheDocument();
-      });
-    });
-
-    it('displays operating hours in preview', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
-
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
-
-      await waitFor(() => {
-        expect(screen.getByText('Lunes - Viernes: 07:00 - 22:00')).toBeInTheDocument();
-      });
-    });
-
-    it('displays Yape QR in preview', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
-
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
-
-      await waitFor(() => {
-        expect(screen.getByText('Yape: 999999999')).toBeInTheDocument();
-      });
-    });
-
-    it('displays WhatsApp link in preview', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
-
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
-
-      await waitFor(() => {
-        expect(screen.getByText('Contactar por WhatsApp')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('QR Code Upload', () => {
-    it('allows uploading QR code image', async () => {
-      const user = userEvent.setup();
-      const mockUpload = vi.fn().mockResolvedValue({ error: null });
-      (supabase.storage as any).mockReturnValue({
-        from: vi.fn(() => ({
-          upload: mockUpload,
-          getPublicUrl: vi.fn(() => ({ data: { publicUrl: 'https://example.com/new-qr.png' } })),
-        })),
-      });
-
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        expect(screen.getByText('Subir QR')).toBeInTheDocument();
-      });
-
-      // The actual file upload would need a mock File object
-    });
-
-    it('displays uploaded QR image', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        const qrImage = screen.getByAltText('QR Yape');
-        expect(qrImage).toBeInTheDocument();
-        expect(qrImage).toHaveAttribute('src', 'https://example.com/qr.png');
-      });
-    });
-
-    it('allows removing QR code', async () => {
-      const user = userEvent.setup();
-      render(<ContactConfig />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💳 Cuentas de Pago')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('💳 Cuentas de Pago'));
-
-      await waitFor(() => {
-        expect(screen.getByAltText('QR Yape')).toBeInTheDocument();
-      });
-
-      // Click remove button (×)
-      const removeButton = screen.getByRole('button', { name: '' });
-      await user.click(removeButton);
-
-      // QR should be hidden
+    it('removes the QR image', () => {
+      fireEvent.click(screen.getByRole('button', { name: '\u00d7' }));
       expect(screen.queryByAltText('QR Yape')).not.toBeInTheDocument();
     });
   });
 
-  describe('Loading State', () => {
-    it('shows loading spinner while fetching data', async () => {
-      (supabase.from as any).mockImplementation((table: string) => ({
-        select: vi.fn(() => new Promise(resolve => setTimeout(() => resolve({ data: [], error: null }), 100))),
-        upsert: vi.fn(() => Promise.resolve({ error: null })),
-      }));
+  describe('Social Media Section', () => {
+    it('shows the saved links and number', async () => {
+      await renderConfig();
+      openSection('Redes Sociales');
 
-      render(<ContactConfig />);
-
-      expect(screen.getByRole('status')).toBeInTheDocument();
-
-      await waitFor(() => {
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
-      });
+      expect(screen.getByLabelText('WhatsApp')).toHaveValue('+51 999 888 777');
+      expect(screen.getByLabelText('Facebook')).toHaveValue('https://facebook.com/test');
+      expect(screen.getByLabelText('Instagram')).toHaveValue('https://instagram.com/test');
     });
   });
 
-  describe('Settings Persistence', () => {
-    it('loads settings on mount', async () => {
-      const mockSelect = vi.fn().mockResolvedValue({ data: mockSettingsData, error: null });
-      (supabase.from as any).mockReturnValue({
-        select: mockSelect,
-        upsert: vi.fn(() => Promise.resolve({ error: null })),
-      });
+  describe('Operating Hours Section', () => {
+    it('shows the saved hours', async () => {
+      await renderConfig();
+      openSection('Horario de Atenci\u00f3n');
 
-      render(<ContactConfig />);
+      expect(screen.getByLabelText('Lunes a Viernes')).toHaveValue('07:00 - 22:00');
+      expect(screen.getByLabelText('S\u00e1bado')).toHaveValue('08:00 - 20:00');
+      expect(screen.getByLabelText('Domingo')).toHaveValue('08:00 - 18:00');
+    });
+  });
 
-      await waitFor(() => {
-        expect(mockSelect).toHaveBeenCalled();
-      });
+  describe('Saving Settings', () => {
+    it('upserts every key, resolving conflicts on the unique key', async () => {
+      await renderConfig();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+
+      await waitFor(() => expect(settingsTable.upsert).toHaveBeenCalledTimes(1));
+      const [rows, options] = settingsTable.upsert.mock.calls[0];
+
+      // Without onConflict a second save would fail with a duplicate key error
+      expect(options).toEqual({ onConflict: 'key' });
+      expect(rows).toHaveLength(16);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { key: 'club_name', value: 'Club de Tenis Test' },
+          { key: 'yape_number', value: '999999999' },
+          { key: 'whatsapp_number', value: '+51 999 888 777' },
+        ])
+      );
     });
 
-    it('calls onPreviewUpdate callback when preview mode is enabled', async () => {
+    it('saves what the admin edited', async () => {
       const user = userEvent.setup();
-      render(<ContactConfig onPreviewUpdate={mockOnPreviewUpdate} />);
+      await renderConfig();
+      const name = screen.getByLabelText('Nombre del Club');
+      await user.clear(name);
+      await user.type(name, 'Otro Club');
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
 
-      await waitFor(() => {
-        expect(screen.getByText('Vista previa')).toBeInTheDocument();
-      });
+      await waitFor(() => expect(settingsTable.upsert).toHaveBeenCalled());
+      expect(settingsTable.upsert.mock.calls[0][0]).toEqual(
+        expect.arrayContaining([{ key: 'club_name', value: 'Otro Club' }])
+      );
+    });
 
-      const toggle = screen.getByRole('checkbox', { name: /vista previa/i });
-      await user.click(toggle);
+    it('stores empty fields as null', async () => {
+      settingsTable.select.mockResolvedValue({ data: [], error: null });
+      await renderConfig();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
 
-      expect(mockOnPreviewUpdate).toHaveBeenCalled();
+      await waitFor(() => expect(settingsTable.upsert).toHaveBeenCalled());
+      expect(settingsTable.upsert.mock.calls[0][0]).toEqual(
+        expect.arrayContaining([{ key: 'club_name', value: null }])
+      );
+    });
+
+    it('shows a success message after saving', async () => {
+      await renderConfig();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+      expect(await screen.findByText('Configuraci\u00f3n guardada correctamente')).toBeInTheDocument();
+    });
+
+    it('shows an error message when saving fails', async () => {
+      settingsTable.upsert.mockResolvedValue({ error: { message: 'Save failed' } });
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await renderConfig();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+
+      expect(await screen.findByText('Error al guardar la configuraci\u00f3n')).toBeInTheDocument();
+      consoleError.mockRestore();
+    });
+  });
+
+  describe('Preview Mode', () => {
+    const enablePreview = async () => {
+      await renderConfig();
+      fireEvent.click(screen.getByLabelText('Vista previa'));
+      return screen.findByText('Vista Previa en P\u00e1gina Principal');
+    };
+
+    it('is hidden until the toggle is enabled', async () => {
+      await renderConfig();
+      expect(screen.queryByText('Vista Previa en P\u00e1gina Principal')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByLabelText('Vista previa'));
+      expect(await screen.findByText('Vista Previa en P\u00e1gina Principal')).toBeInTheDocument();
+    });
+
+    it('shows the club data', async () => {
+      await enablePreview();
+      expect(screen.getByRole('heading', { name: 'Club de Tenis Test' })).toBeInTheDocument();
+      expect(screen.getByText('Av. Test 123')).toBeInTheDocument();
+      expect(screen.getByText('+51 999 999 999')).toBeInTheDocument();
+      expect(screen.getByText('test@club.com')).toBeInTheDocument();
+    });
+
+    it('shows the operating hours', async () => {
+      await enablePreview();
+      expect(screen.getByText('Lunes - Viernes: 07:00 - 22:00')).toBeInTheDocument();
+      expect(screen.getByText('S\u00e1bado: 08:00 - 20:00')).toBeInTheDocument();
+      expect(screen.getByText('Domingo: 08:00 - 18:00')).toBeInTheDocument();
+    });
+
+    it('shows the Yape number and QR', async () => {
+      await enablePreview();
+      expect(screen.getByText('Yape: 999999999')).toBeInTheDocument();
+      expect(screen.getByAltText('QR Yape')).toHaveAttribute('src', 'https://example.com/qr.png');
+    });
+
+    it('links to WhatsApp with the country code', async () => {
+      await enablePreview();
+      const link = screen.getByRole('link', { name: /Contactar por WhatsApp/ });
+      expect(link).toHaveAttribute('href', 'https://wa.me/51999888777');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link.getAttribute('rel')).toContain('noopener');
+    });
+
+    it('updates while the admin types', async () => {
+      const user = userEvent.setup();
+      const onPreviewUpdate = vi.fn();
+      await renderConfig({ onPreviewUpdate });
+      fireEvent.click(screen.getByLabelText('Vista previa'));
+
+      const name = screen.getByLabelText('Nombre del Club');
+      await user.clear(name);
+      await user.type(name, 'X');
+
+      expect(screen.getByRole('heading', { name: 'X' })).toBeInTheDocument();
+      expect(onPreviewUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ club_name: 'X' }));
+    });
+  });
+
+  describe('QR Code Upload', () => {
+    const uploadFile = async (file: File) => {
+      const user = userEvent.setup();
+      await renderConfig();
+      openSection('Cuentas de Pago');
+      await user.upload(screen.getByLabelText('Subir QR'), file);
+    };
+
+    it('uploads the image to the public bucket and shows the new QR', async () => {
+      await uploadFile(new File(['png'], 'qr.png', { type: 'image/png' }));
+
+      await waitFor(() => expect(bucket.upload).toHaveBeenCalledTimes(1));
+      expect(mocks.storageFrom).toHaveBeenCalledWith('public');
+      const [path, file, options] = bucket.upload.mock.calls[0];
+      expect(path).toMatch(/^payment-qrcodes\/yape_qr_url_\d+\.png$/);
+      expect(file.name).toBe('qr.png');
+      expect(options).toEqual({ upsert: true });
+
+      expect(await screen.findByText('Imagen subida correctamente')).toBeInTheDocument();
+      expect(screen.getByAltText('QR Yape')).toHaveAttribute('src', 'https://example.com/new-qr.png');
+    });
+
+    it('shows an error when the upload fails', async () => {
+      bucket.upload.mockResolvedValue({ error: { message: 'denied' } });
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await uploadFile(new File(['png'], 'qr.png', { type: 'image/png' }));
+
+      expect(await screen.findByText('Error al subir la imagen')).toBeInTheDocument();
+      expect(screen.getByAltText('QR Yape')).toHaveAttribute('src', 'https://example.com/qr.png');
+      consoleError.mockRestore();
     });
   });
 });

@@ -1,4 +1,3 @@
-export { default as HomePage } from './HomePage';
 export { default as CalendarPage } from './CalendarPage';
 export { default as ReservationPage } from './ReservationPage';
 export { default as MyReservationsPage } from './MyReservationsPage';

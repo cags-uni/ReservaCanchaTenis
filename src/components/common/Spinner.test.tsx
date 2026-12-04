@@ -8,28 +8,29 @@ describe('Spinner Component', () => {
     render(<Spinner />);
     const spinner = screen.getByRole('status');
     expect(spinner).toBeInTheDocument();
-    expect(spinner).toHaveClass('h-8');
-    expect(spinner).toHaveClass('w-8');
+
+    // The size classes are on the svg inside the status wrapper
+    const svg = spinner.querySelector('svg');
+    expect(svg).toHaveClass('h-8');
+    expect(svg).toHaveClass('w-8');
   });
 
   it('renders spinner with different sizes', () => {
+    const sizes: Array<['sm' | 'md' | 'lg' | 'xl', string]> = [
+      ['sm', '4'],
+      ['md', '8'],
+      ['lg', '12'],
+      ['xl', '16'],
+    ];
+
     const { rerender } = render(<Spinner size="sm" />);
-    expect(screen.getByRole('status')).toHaveClass('h-4');
-    expect(screen.getByRole('status')).toHaveClass('w-4');
-
-    rerender(<Spinner size="md" />);
-    expect(screen.getByRole('status')).toHaveClass('h-8');
-    expect(screen.getByRole('status')).toHaveClass('w-8');
-
-    rerender(<Spinner size="lg" />);
-    expect(screen.getByRole('status')).toHaveClass('h-12');
-    expect(screen.getByRole('status')).toHaveClass('w-12');
-
-    rerender(<Spinner size="xl" />);
-    expect(screen.getByRole('status')).toHaveClass('h-16');
-    expect(screen.getByRole('status')).toHaveClass('w-16');
+    for (const [size, px] of sizes) {
+      rerender(<Spinner size={size} />);
+      const svg = screen.getByRole('status').querySelector('svg');
+      expect(svg).toHaveClass(`h-${px}`);
+      expect(svg).toHaveClass(`w-${px}`);
+    }
   });
-
   it('has correct aria-label', () => {
     render(<Spinner label="Cargando datos" />);
     expect(screen.getByRole('status')).toHaveAttribute('aria-label', 'Cargando datos');

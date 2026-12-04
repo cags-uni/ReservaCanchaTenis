@@ -38,8 +38,9 @@ describe('Button Component', () => {
   });
 
   it('shows loading spinner when isLoading is true', () => {
-    render(<Button isLoading>Loading</Button>);
-    const spinner = screen.getByRole('img', { hidden: true });
+    const { container } = render(<Button isLoading>Loading</Button>);
+    // The spinner is a decorative svg (aria-hidden), so it has no accessible role
+    const spinner = container.querySelector('svg');
     expect(spinner).toBeInTheDocument();
     expect(spinner).toHaveClass('animate-spin');
   });

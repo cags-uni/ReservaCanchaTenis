@@ -25,6 +25,8 @@ interface AuthContextType {
   
   // Session management
   refreshSession: () => Promise<void>;
+  /** Reloads the profile (e.g. after changing the photo) */
+  refreshProfile: () => Promise<void>;
   clearError: () => void;
   
   // Error state
@@ -207,6 +209,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Reload the profile of the signed-in user
+  const refreshProfile = async () => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+    const profile = await fetchUserProfile(userId);
+    if (profile) setUser(profile);
+  };
+
   // Clear error state
   const clearError = () => {
     setError(null);
@@ -232,6 +242,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isAdmin,
     hasRole,
     refreshSession,
+    refreshProfile,
     clearError,
     error,
   };

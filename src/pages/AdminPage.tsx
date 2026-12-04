@@ -9,7 +9,10 @@ import {
   Button,
   PendingIndicator,
 } from '@/components';
-import { usePendingCount } from '@/hooks';
+import { usePendingCount, usePendingPaymentsCount } from '@/hooks';
+import { CLUB_NAME } from '@/lib/club';
+import Avatar from '@/components/common/Avatar';
+import TennisLogo from '@/components/common/TennisLogo';
 import useAuth from '@/context/AuthContext';
 
 // Navigation item type
@@ -87,7 +90,9 @@ const AdminPage: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Real-time pending count from Supabase
+  // Requests waiting for confirmation, and comprobantes waiting for review (in Pagos)
   const pendingCount = usePendingCount();
+  const paymentsCount = usePendingPaymentsCount();
 
   // Navigation items with paths for React Router
   const navItems: NavItem[] = [
@@ -189,23 +194,11 @@ const AdminPage: React.FC = () => {
         <div className="flex items-center justify-between p-4 border-b border-green-700">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-green-600 rounded-lg flex items-center justify-center">
-              <svg
-                className="w-6 h-6"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M13 10V3L4 14h7v7l9-11h-7z"
-                />
-              </svg>
+              <TennisLogo className="w-6 h-6" />
             </div>
             <div>
               <h1 className="font-bold text-lg leading-tight">Admin Panel</h1>
-              <p className="text-green-300 text-xs">Club Tenis Leoncio Prado</p>
+              <p className="text-green-300 text-xs">{CLUB_NAME}</p>
             </div>
           </div>
           <button
@@ -220,7 +213,8 @@ const AdminPage: React.FC = () => {
         <nav className="p-4 space-y-1">
           {navItems.map((item) => {
             const isActive = currentTab === item.key;
-            const isRequests = item.key === 'requests';
+            const badgeCount =
+              item.key === 'requests' ? pendingCount : item.key === 'payments' ? paymentsCount : 0;
 
             return (
               <button
@@ -240,11 +234,15 @@ const AdminPage: React.FC = () => {
                   {item.icon}
                 </span>
                 <span className="flex-1 text-left font-medium">{item.label}</span>
-                {isRequests && (
+                {badgeCount > 0 && (
                   <PendingIndicator
-                    count={pendingCount}
-                    onClick={() => item.path && handleNavigate(item.path)}
+                    count={badgeCount}
                     animate
+                    label={
+                      item.key === 'payments'
+                        ? `${badgeCount} comprobantes por revisar`
+                        : `${badgeCount} solicitudes pendientes`
+                    }
                   />
                 )}
               </button>
@@ -255,9 +253,11 @@ const AdminPage: React.FC = () => {
         {/* Sidebar footer - User info */}
         <div className="absolute bottom-0 left-0 right-0 p-4 border-t border-green-700">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-green-600 rounded-full flex items-center justify-center">
-              {Icons.user}
-            </div>
+            <Avatar
+              name={user?.full_name}
+              src={user?.avatar_url}
+              className="w-10 h-10 bg-green-600 text-sm font-bold text-white"
+            />
             <div className="flex-1 min-w-0">
               <p className="font-medium text-sm truncate">
                 {user?.full_name || 'Administrador'}
@@ -297,7 +297,14 @@ const AdminPage: React.FC = () => {
                 <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
                 <span className="font-medium flex items-center gap-1">
                   {pendingCount}
-                  <span className="text-xs font-normal opacity-75">pendientes</span>
+                  <span className="text-xs font-normal opacity-75">
+                    {pendingCount === 1 ? 'solicitud' : 'solicitudes'}
+                  </span>
+                  {paymentsCount > 0 && (
+                    <span className="text-xs font-normal opacity-75">
+                      &middot; {paymentsCount} {paymentsCount === 1 ? 'pago' : 'pagos'} por revisar
+                    </span>
+                  )}
                 </span>
               </div>
 
@@ -306,9 +313,11 @@ const AdminPage: React.FC = () => {
 
               {/* User info (desktop) */}
               <div className="hidden lg:flex items-center gap-2">
-                <div className="w-8 h-8 bg-gray-200 rounded-full flex items-center justify-center text-gray-600">
-                  {Icons.user}
-                </div>
+                <Avatar
+                  name={user?.full_name}
+                  src={user?.avatar_url}
+                  className="w-8 h-8 bg-gray-200 text-xs font-bold text-gray-600"
+                />
                 <span className="text-sm font-medium text-gray-700 max-w-[150px] truncate">
                   {user?.full_name || 'Admin'}
                 </span>
@@ -340,7 +349,7 @@ const AdminPage: React.FC = () => {
         {/* Footer */}
         <footer className="bg-white border-t border-gray-200 py-3 px-4">
           <div className="max-w-7xl mx-auto text-center text-sm text-gray-500">
-            Club Leoncio Prado Tenis - Sistema de Reservas v1.0
+            {CLUB_NAME} - Sistema de Reservas v1.0
           </div>
         </footer>
       </div>

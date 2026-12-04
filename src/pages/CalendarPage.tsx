@@ -1,324 +1,381 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CalendarView, CourtSelector, TimeSlot, Spinner, Alert } from '@/components';
+import { Alert } from '@/components';
 import {
   getTimeSlots,
-  formatDateToDD_MM_AAAA,
-  formatTimeSlotRange,
+  getTodayInLima,
+  getMonthName,
   isSlotInPast,
 } from '@/lib/dateUtils';
-import { useReservations } from '@/hooks';
-import { useFareRanges } from '@/hooks';
-import type { Reservation } from '@/types';
-import type { TimeSlotStatus } from '@/components/calendar/TimeSlot';
+import {
+  useOccupiedSlots,
+  occupiedSlotKey,
+  useFareRanges,
+  useBookingSelection,
+  bookingKey,
+} from '@/hooks';
+
+// ============================================
+// Constants and date helpers
+// ============================================
+
+const COURT_IDS = [1, 2];
+const OPENING_HOUR = 7;
+const CLOSING_HOUR = 22;
+const MAX_DAYS_AHEAD = 60;
+const DAY_LABELS = ['DOM', 'LUN', 'MAR', 'MI\u00c9', 'JUE', 'VIE', 'S\u00c1B'];
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const formatRange = (hour: number) => `${pad(hour)}:00 \u2013 ${pad(hour + 1)}:00`;
+
+const toISODate = (d: Date) =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+const parseISODate = (value: string) => {
+  const [y, m, d] = value.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
+
+const addDays = (value: string, days: number) => {
+  const d = parseISODate(value);
+  d.setDate(d.getDate() + days);
+  return toISODate(d);
+};
+
+// ============================================
+// Slot styling
+// ============================================
+
+const SLOT_BASE =
+  'flex h-10 items-center justify-center whitespace-nowrap rounded-[10px] border text-[11px] font-semibold transition-colors sm:h-[43px] sm:text-xs';
+const SLOT_AVAILABLE =
+  'border-[#dce6dd] bg-white text-sp-green hover:border-[#9fbca7] hover:bg-[#eff7ed]';
+const SLOT_TAKEN =
+  'cursor-default border-[#f0f1ee] bg-[#f4f5f2] text-[#aeb6ae] line-through';
+const SLOT_PAST = 'cursor-default border-[#f2f3f0] bg-[#fafbf9] text-[#bec4be]';
+const SLOT_CHOSEN = 'border-sp-lime bg-sp-lime text-[#2d4322]';
+
+// ============================================
+// Page
+// ============================================
 
 const CalendarPage: React.FC = () => {
   const navigate = useNavigate();
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
-  });
-  const [selectedCourt, setSelectedCourt] = useState(1);
-  const [selectedSlot, setSelectedSlot] = useState<{ date: string; hour: number } | null>(null);
+  const today = useMemo(() => getTodayInLima(), []);
 
-  // Fetch all reservations for the selected date
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const [weekOffset, setSelectedWeekOffset] = useState(0);
+  const selection = useBookingSelection();
+  const selectedDates = useMemo(
+    () => new Set(selection.items.map((i) => i.date)),
+    [selection.items]
+  );
+
+  const rangeEnd = useMemo(() => addDays(today, MAX_DAYS_AHEAD), [today]);
   const {
-    reservations,
+    occupied,
     loading: loadingReservations,
     error: reservationsError,
-    refetch: refetchReservations,
-  } = useReservations();
-
-  // Fetch fare ranges for pricing
-  const { fareRanges, loading: loadingFares, getPriceForHour } = useFareRanges();
-
+  } = useOccupiedSlots(today, rangeEnd);
+  const { loading: loadingFares, getPriceForHour } = useFareRanges();
   const loading = loadingReservations || loadingFares;
 
-  // Get time slots for operating hours (7:00 - 22:00)
-  const timeSlots = useMemo(() => getTimeSlots(7, 22), []);
+  // Drop picks that are no longer valid (taken by someone else, or already past)
+  useEffect(() => {
+    if (loadingReservations || reservationsError) return;
+    const stale = selection.items
+      .filter((i) => occupied.has(bookingKey(i)) || isSlotInPast(i.date, i.hour))
+      .map(bookingKey);
+    selection.removeMany(stale);
+  }, [occupied, loadingReservations, reservationsError, selection.items, selection.removeMany]);
 
-  // Filter reservations for the selected date and court
-  const dateReservations = useMemo(() => {
-    return reservations.filter(
-      (r) => r.date === selectedDate && r.court_id === selectedCourt
-    );
-  }, [reservations, selectedDate, selectedCourt]);
+  const hours = useMemo(() => getTimeSlots(OPENING_HOUR, CLOSING_HOUR), []);
 
-  // Calculate slot status for each hour
-  const slotsWithStatus = useMemo(() => {
-    return timeSlots.map((hour) => {
-      // Check if slot is in the past
-      if (isSlotInPast(selectedDate, hour)) {
-        return { hour, status: 'blocked' as TimeSlotStatus, reason: 'Pasado' };
-      }
+  // Seven days of the visible week, counted from today
+  const weekDays = useMemo(
+    () =>
+      Array.from({ length: 7 }, (_, i) => {
+        const offset = weekOffset * 7 + i;
+        const date = addDays(today, offset);
+        const d = parseISODate(date);
+        return {
+          date,
+          label: DAY_LABELS[d.getDay()],
+          day: d.getDate(),
+          isToday: offset === 0,
+          disabled: offset > MAX_DAYS_AHEAD,
+        };
+      }),
+    [today, weekOffset]
+  );
 
-      // Find matching reservation
-      const reservation = dateReservations.find(
-        (r) => r.start_hour === hour
-      );
+  const monthLabel = useMemo(() => {
+    const first = parseISODate(weekDays[0].date);
+    const last = parseISODate(weekDays[6].date);
+    const months =
+      first.getMonth() === last.getMonth()
+        ? getMonthName(first)
+        : `${getMonthName(first)} \u2013 ${getMonthName(last)}`;
+    return `${months} ${last.getFullYear()}`;
+  }, [weekDays]);
 
-      if (reservation) {
-        // Check if it's blocked by admin
-        if (reservation.block_reason) {
+  const canGoPrev = weekOffset > 0;
+  const canGoNext = (weekOffset + 1) * 7 <= MAX_DAYS_AHEAD;
+
+  // Slots of each court for the selected date
+  const courts = useMemo(
+    () =>
+      COURT_IDS.map((courtId) => {
+        const slots = hours.map((hour) => {
+          const found = occupied.get(occupiedSlotKey(courtId, selectedDate, hour));
           return {
             hour,
-            status: 'blocked' as TimeSlotStatus,
-            reason: reservation.block_reason,
+            taken: Boolean(found),
+            blocked: Boolean(found?.isBlocked),
+            past: isSlotInPast(selectedDate, hour),
           };
-        }
+        });
+        const free = slots.filter((s) => !s.taken && !s.past).length;
+        return { id: courtId, slots, free };
+      }),
+    [hours, occupied, selectedDate]
+  );
 
-        // It's a reserved slot
-        return {
-          hour,
-          status: 'reserved' as TimeSlotStatus,
-          reservedBy: reservation.customer_name,
-        };
-      }
+  const handleSelectDate = (date: string) => {
+    setSelectedDate(date);
+  };
 
-      // Available slot - get price
-      const price = getPriceForHour(hour);
-      return { hour, status: 'available' as TimeSlotStatus, price };
+  const handleSlotClick = (courtId: number, hour: number) => {
+    selection.toggle({
+      courtId,
+      date: selectedDate,
+      hour,
+      price: getPriceForHour(hour) ?? 0,
     });
-  }, [timeSlots, selectedDate, dateReservations, getPriceForHour]);
-
-  // Get selected slot details for summary
-  const selectedSlotDetails = useMemo(() => {
-    if (!selectedSlot) return null;
-    const slotData = slotsWithStatus.find((s) => s.hour === selectedSlot.hour);
-    if (!slotData || slotData.status !== 'available') return null;
-
-    return {
-      hour: selectedSlot.hour,
-      price: slotData.price ?? 0,
-      formattedTime: formatTimeSlotRange(selectedSlot.hour),
-    };
-  }, [selectedSlot, slotsWithStatus]);
-
-  // Refetch reservations when date or court changes
-  useEffect(() => {
-    refetchReservations();
-  }, [selectedDate, selectedCourt, refetchReservations]);
-
-  const handleSlotClick = (hour: number) => {
-    const slotData = slotsWithStatus.find((s) => s.hour === hour);
-    if (slotData && slotData.status === 'available') {
-      setSelectedSlot({ date: selectedDate, hour });
-    }
   };
 
-  const handleReserveClick = () => {
-    if (selectedSlot && selectedSlotDetails) {
-      navigate('/reservation', {
-        state: {
-          courtId: selectedCourt,
-          date: selectedSlot.date,
-          startHour: selectedSlot.hour,
-          price: selectedSlotDetails.price,
-        },
-      });
-    }
+  const handleContinue = () => {
+    if (selection.count === 0) return;
+    navigate('/reservation');
   };
 
-  const handleCancelSelection = () => {
-    setSelectedSlot(null);
-  };
-
-  // Calculate availability summary
-  const availabilitySummary = useMemo(() => {
-    const court1Slots = slotsWithStatus.filter(
-      (_, idx) => timeSlots[idx] && reservations.filter(
-        (r) => r.court_id === 1 && r.date === selectedDate
-      ).length > 0
-    );
-    const court2Slots = slotsWithStatus.filter(
-      (_, idx) => timeSlots[idx] && reservations.filter(
-        (r) => r.court_id === 2 && r.date === selectedDate
-      ).length > 0
-    );
-
-    return {
-      court1: {
-        courtId: 1,
-        courtName: 'Cancha 1',
-        available: slotsWithStatus.filter(
-          (s) => s.status === 'available'
-        ).length,
-        reserved: slotsWithStatus.filter(
-          (s) => s.status === 'reserved'
-        ).length,
-        blocked: slotsWithStatus.filter(
-          (s) => s.status === 'blocked'
-        ).length,
-      },
-      court2: {
-        courtId: 2,
-        courtName: 'Cancha 2',
-        available: slotsWithStatus.filter(
-          (s) => s.status === 'available'
-        ).length,
-        reserved: slotsWithStatus.filter(
-          (s) => s.status === 'reserved'
-        ).length,
-        blocked: slotsWithStatus.filter(
-          (s) => s.status === 'blocked'
-        ).length,
-      },
-    };
-  }, [slotsWithStatus, reservations, selectedDate, timeSlots]);
-
-  // Responsive grid columns based on screen size
-  const gridColsClass = 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5';
+  const ctaLabel =
+    selection.count > 0
+      ? `Continuar \u00b7 ${selection.count} ${
+          selection.count === 1 ? 'turno' : 'turnos'
+        } \u00b7 S/ ${selection.total.toFixed(2)}`
+      : 'Selecciona un horario';
 
   return (
-    <div className="container-responsive py-4 space-y-4">
-      {/* Page Header */}
-      <div className="mb-2">
-        <h1 className="text-2xl font-bold text-gray-900">Reservar Cancha</h1>
-        <p className="text-gray-600 text-sm">
-          Selecciona una fecha, cancha y horario para continuar
-        </p>
-      </div>
-
-      {/* Date Selector */}
-      <section aria-labelledby="date-selection-heading">
-        <h2 id="date-selection-heading" className="sr-only">
-          Selección de fecha
-        </h2>
-        <CalendarView
-          selectedDate={selectedDate}
-          onDateSelect={setSelectedDate}
-          minDate={new Date().toISOString().split('T')[0]}
-          maxDate={
-            new Date(Date.now() + 60 * 24 * 60 * 60 * 1000)
-              .toISOString()
-              .split('T')[0]
-          }
-          reservations={reservations}
-          courtId={selectedCourt}
-        />
-      </section>
-
-      {/* Court Selector */}
-      <section aria-labelledby="court-selection-heading">
-        <h2 id="court-selection-heading" className="sr-only">
-          Selección de cancha
-        </h2>
-        <CourtSelector
-          selectedCourtId={selectedCourt}
-          onCourtSelect={setSelectedCourt}
-          availabilitySummary={availabilitySummary}
-        />
-      </section>
-
-      {/* Error Alert */}
-      {reservationsError && (
-        <Alert type="error" dismissible>
-          {reservationsError}
-        </Alert>
-      )}
-
-      {/* Time Slots Grid */}
-      <section aria-labelledby="slots-heading">
-        <div className="flex items-center justify-between mb-3">
-          <h2
-            id="slots-heading"
-            className="text-lg font-semibold text-gray-900"
-          >
-            Horarios - {formatDateToDD_MM_AAAA(selectedDate)}
-          </h2>
-          {loading && (
-            <span className="text-sm text-gray-500 flex items-center gap-1">
-              <Spinner size="sm" />
-              Cargando...
-            </span>
-          )}
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Spinner size="lg" />
+    <div className="font-dm text-sp-ink">
+      <div className="mx-auto max-w-[1180px] px-3.5 pb-24 pt-6 sm:px-[34px] sm:pb-12 sm:pt-8">
+        {/* Intro */}
+        <section className="mb-5 sm:mb-[25px] sm:flex sm:items-end sm:justify-between">
+          <div>
+            <h1 className="mb-1.5 font-manrope text-[27px] font-extrabold tracking-[-1.2px] text-sp-ink sm:text-[32px]">
+              Sistema de Reservas
+            </h1>
+            <p className="text-[13px] text-sp-muted sm:text-sm">
+              {'Elige el d\u00eda y encuentra tu pr\u00f3ximo partido.'}
+            </p>
           </div>
-        ) : (
-          <div className={`grid gap-2 ${gridColsClass}`}>
-            {slotsWithStatus.map((slot) => {
-              const timeDisplay = formatTimeSlotRange(slot.hour);
-              const isSelected =
-                selectedSlot?.date === selectedDate &&
-                selectedSlot?.hour === slot.hour;
+          <div className="mt-4 flex w-max items-center gap-2 rounded-full bg-sp-green px-4 py-2.5 shadow-[0_5px_14px_#1f674d20] sm:mt-0 sm:mb-0.5">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sp-lime" />
+            <b className="font-manrope text-xs font-bold tracking-[-0.2px] text-white">Reserva tu cancha</b>
+          </div>
+        </section>
 
+        {/* Date picker */}
+        <section
+          aria-labelledby="date-heading"
+          className="mb-[22px] rounded-[17px] border border-[#edf0eb] bg-white px-3 pb-3 pt-[15px] shadow-[0_8px_24px_#22362408] sm:rounded-[20px] sm:px-5 sm:pb-[17px] sm:pt-[19px]"
+        >
+          <div className="mb-[13px] flex items-center justify-between px-[3px] sm:mb-4">
+            <h2
+              id="date-heading"
+              className="font-manrope text-[15px] font-bold text-sp-ink"
+            >
+              Elige una fecha
+            </h2>
+            <div className="flex items-center gap-2 text-xs text-sp-muted">
+              <button
+                type="button"
+                aria-label="Semana anterior"
+                disabled={!canGoPrev}
+                onClick={() => setSelectedWeekOffset((w) => w - 1)}
+                className="px-1.5 text-base leading-none hover:text-sp-ink disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                {'\u2039'}
+              </button>
+              <span>{monthLabel}</span>
+              <button
+                type="button"
+                aria-label="Semana siguiente"
+                disabled={!canGoNext}
+                onClick={() => setSelectedWeekOffset((w) => w + 1)}
+                className="px-1.5 text-base leading-none hover:text-sp-ink disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                {'\u203a'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-[5px] sm:gap-[9px]">
+            {weekDays.map((day) => {
+              const isSelected = day.date === selectedDate;
+              const tone = isSelected
+                ? 'border-transparent bg-sp-green text-[#dce9df]'
+                : day.isToday
+                  ? 'border-[#c6d9cd] bg-[#f7f8f5] text-[#627067]'
+                  : 'border-transparent bg-[#f7f8f5] text-[#627067] hover:bg-[#eef1ec]';
               return (
-                <TimeSlot
-                  key={slot.hour}
-                  time={timeDisplay}
-                  status={slot.status}
-                  price={slot.price}
-                  reservedBy={slot.reservedBy}
-                  blockReason={slot.reason}
-                  onClick={() => handleSlotClick(slot.hour)}
-                  className={isSelected ? 'ring-2 ring-green-500 ring-offset-1' : ''}
-                />
+                <button
+                  key={day.date}
+                  type="button"
+                  disabled={day.disabled}
+                  aria-pressed={isSelected}
+                  onClick={() => handleSelectDate(day.date)}
+                  className={`relative flex min-h-[62px] flex-col items-center justify-center gap-1.5 rounded-[11px] border px-[3px] py-2.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-[70px] sm:rounded-[14px] sm:text-[11px] ${tone}`}
+                >
+                  <span>{day.label}</span>
+                  <strong
+                    className={`font-manrope text-[15px] font-bold sm:text-[17px] ${
+                      isSelected ? 'text-white' : 'text-sp-ink'
+                    }`}
+                  >
+                    {day.day}
+                  </strong>
+                  {selectedDates.has(day.date) && (
+                    <i
+                      aria-label="Tiene horarios elegidos"
+                      className={`absolute bottom-1.5 h-1 w-1 rounded-full ${isSelected ? 'bg-sp-lime' : 'bg-sp-green'}`}
+                    />
+                  )}
+                </button>
               );
             })}
           </div>
+        </section>
+
+        {reservationsError && (
+          <div className="mb-4">
+            <Alert type="error" dismissible>
+              {reservationsError}
+            </Alert>
+          </div>
         )}
-      </section>
 
-      {/* Selected Slot Summary & Reserve Button */}
-      {selectedSlotDetails && (
-        <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg md:relative md:bg-transparent md:border-0 md:shadow-none">
-          <div className="container-responsive py-4 md:py-0">
-            <div className="md:bg-white md:rounded-xl md:shadow-sm md:p-4 md:border md:border-gray-200">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex-1">
-                  <h3 className="font-medium text-gray-900">
-                    {selectedSlotDetails.formattedTime} - Cancha {selectedCourt}
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    Precio:{' '}
-                    <span className="font-semibold text-green-600">
-                      S/ {selectedSlotDetails.price.toFixed(2)}
-                    </span>
-                  </p>
+        {/* Courts */}
+        <section className="flex flex-col gap-4" aria-label="Canchas">
+          {courts.map((court) => (
+            <article
+              key={court.id}
+              className="overflow-hidden rounded-[17px] border border-[#edf0eb] bg-white shadow-[0_8px_24px_#22362408] sm:rounded-[20px]"
+            >
+              <div className="flex h-[62px] items-center justify-between border-b border-sp-line px-3.5 sm:h-[67px] sm:px-[22px]">
+                <div className="flex items-center gap-3">
+                  <div className="grid h-[34px] w-[34px] place-items-center rounded-[11px] bg-sp-mint text-sp-green">
+                    <svg
+                      className="h-[18px] w-[18px]"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      aria-hidden="true"
+                    >
+                      <rect x="4" y="3" width="16" height="18" rx="2" />
+                      <path d="M4 12h16M12 3v18" />
+                    </svg>
+                  </div>
+                  <div>
+                    <h3 className="mb-[3px] font-manrope text-[15px] font-bold leading-tight text-sp-ink">
+                      Cancha {court.id}
+                    </h3>
+                    <p className="text-[11px] text-sp-muted">Turnos de 1 hora</p>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCancelSelection}
-                    className="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleReserveClick}
-                    className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
-                  >
-                    Reservar
-                  </button>
-                </div>
+                <span className="rounded-full bg-[#eff7ed] px-2 py-1.5 text-[9px] font-bold text-sp-green sm:px-2.5 sm:py-[7px] sm:text-[10px]">
+                  {'\u25cf'} {loading ? '...' : court.free}{' '}
+                  {court.free === 1 ? 'horario libre' : 'horarios libres'}
+                </span>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* Legend */}
-      {!loading && (
-        <div className="flex flex-wrap gap-4 text-sm text-gray-600 pt-2">
-          <div className="flex items-center gap-1">
-            <span className="w-3 h-3 rounded-full bg-green-500" />
-            <span>Disponible</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="w-3 h-3 rounded-full bg-amber-500" />
-            <span>Reservado</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="w-3 h-3 rounded-full bg-red-500" />
-            <span>Bloqueado</span>
+              <div className="p-3 sm:px-5 sm:pb-[18px] sm:pt-4">
+                <div className="grid grid-cols-2 gap-[7px] sm:grid-cols-4 sm:gap-2 lg:grid-cols-5">
+                  {loading
+                    ? hours.map((hour) => (
+                        <div
+                          key={hour}
+                          className="h-10 animate-pulse rounded-[10px] bg-[#f4f5f2] sm:h-[43px]"
+                        />
+                      ))
+                    : court.slots.map((slot) => {
+                        const chosen = selection.has(court.id, selectedDate, slot.hour);
+                        const state = slot.taken
+                          ? 'ocupado'
+                          : slot.past
+                            ? 'pasado'
+                            : 'disponible';
+                        const tone = chosen
+                          ? SLOT_CHOSEN
+                          : slot.taken
+                            ? SLOT_TAKEN
+                            : slot.past
+                              ? SLOT_PAST
+                              : SLOT_AVAILABLE;
+                        return (
+                          <button
+                            key={slot.hour}
+                            type="button"
+                            disabled={slot.taken || slot.past}
+                            aria-pressed={chosen}
+                            aria-label={`Cancha ${court.id}, ${formatRange(slot.hour)}, ${state}`}
+                            title={slot.blocked ? 'Horario bloqueado' : undefined}
+                            onClick={() => handleSlotClick(court.id, slot.hour)}
+                            className={`${SLOT_BASE} ${tone}`}
+                          >
+                            {formatRange(slot.hour)}
+                          </button>
+                        );
+                      })}
+                </div>
+                <p className="mt-[11px] text-[10px] text-[#89948c]">
+                  {`Reserva hasta con ${MAX_DAYS_AHEAD} d\u00edas de anticipaci\u00f3n`}
+                </p>
+              </div>
+            </article>
+          ))}
+        </section>
+
+        {/* Footer: hours and legend */}
+        <div className="flex items-center justify-between px-[3px] pt-5 text-[10px] text-[#8b968e] sm:pt-6 sm:text-[11px]">
+          <span>
+            Horarios disponibles de {OPENING_HOUR}:00 a {CLOSING_HOUR}:00
+          </span>
+          <div className="flex items-center gap-[18px] text-sp-muted">
+            <span className="flex items-center gap-1.5">
+              <i className="h-[7px] w-[7px] rounded-full bg-sp-green" />
+              Disponible
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="h-[7px] w-[7px] rounded-full bg-[#cbd2cb]" />
+              Reservado
+            </span>
           </div>
         </div>
-      )}
+
+        {/* Continue button: fixed bar on mobile, inline on desktop */}
+        <div className="md:mt-5 md:flex md:justify-end">
+          <button
+            type="button"
+            onClick={handleContinue}
+            disabled={selection.count === 0}
+            className="fixed inset-x-3.5 bottom-3.5 z-20 rounded-[14px] bg-sp-green px-4 py-[15px] font-manrope text-sm font-bold text-white shadow-[0_8px_24px_#1f674d40] transition-opacity disabled:cursor-not-allowed disabled:opacity-70 md:static md:px-8 md:py-3.5 md:shadow-none"
+          >
+            {ctaLabel}
+          </button>
+        </div>
+      </div>
     </div>
   );
 };

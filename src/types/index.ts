@@ -56,6 +56,8 @@ export interface Reservation {
   customer_phone: string;
   voucher_url: string | null;
   block_reason: string | null;
+  /** Why the reservation was rejected or cancelled by the customer */
+  rejection_reason?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -72,6 +74,9 @@ export interface UserProfile {
   id: string;
   full_name: string;
   role: UserRole;
+  phone?: string | null;
+  /** Public URL of the profile photo; null/absent shows the initials */
+  avatar_url?: string | null;
   created_at: string;
   updated_at: string;
 }

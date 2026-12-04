@@ -37,6 +37,26 @@ interface UseUserReservationsReturn {
   totalCount: number;
 }
 
+interface OwnerFilter {
+  column: 'user_id' | 'customer_phone';
+  value: string;
+}
+
+/**
+ * Who "my reservations" belong to. A logged-in user is matched by account, so
+ * reservations stay visible even when each one was booked with a different
+ * WhatsApp number. Without a session it falls back to the phone saved in the
+ * browser.
+ */
+async function getOwnerFilter(): Promise<OwnerFilter | null> {
+  const { data } = await supabase.auth.getSession();
+  const userId = data.session?.user?.id;
+  if (userId) return { column: 'user_id', value: userId };
+
+  const phone = localStorage.getItem('customerPhone');
+  return phone ? { column: 'customer_phone', value: phone } : null;
+}
+
 export function useUserReservations(
   options: UseUserReservationsOptions = {}
 ): UseUserReservationsReturn {
@@ -51,9 +71,9 @@ export function useUserReservations(
     setError(null);
 
     try {
-      const customerPhone = localStorage.getItem('customerPhone');
-      if (!customerPhone) {
-        setError('No se encontró el número de teléfono');
+      const owner = await getOwnerFilter();
+      if (!owner) {
+        setError('No se encontr\u00f3 el n\u00famero de tel\u00e9fono');
         setLoading(false);
         return;
       }
@@ -61,7 +81,7 @@ export function useUserReservations(
       const { data, error: fetchError } = await supabase
         .from('reservations')
         .select('*')
-        .eq('customer_phone', customerPhone)
+        .eq(owner.column, owner.value)
         .order('date', { ascending: false })
         .order('start_hour', { ascending: false });
 
@@ -84,28 +104,33 @@ export function useUserReservations(
   useEffect(() => {
     if (!enableRealtime) return;
 
-    const customerPhone = localStorage.getItem('customerPhone');
-    if (!customerPhone) return;
+    let cancelled = false;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
 
-    const channel = supabase
-      .channel('user-reservations-changes')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reservations',
-          filter: `customer_phone=eq.${customerPhone}`,
-        },
-        (payload) => {
-          // Refetch when there's any change to the user's reservations
-          void fetchReservations();
-        }
-      )
-      .subscribe();
+    void getOwnerFilter().then((owner) => {
+      if (cancelled || !owner) return;
+
+      channel = supabase
+        .channel('user-reservations-changes')
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'reservations',
+            filter: `${owner.column}=eq.${owner.value}`,
+          },
+          () => {
+            // Refetch when there's any change to the user's reservations
+            void fetchReservations();
+          }
+        )
+        .subscribe();
+    });
 
     return () => {
-      void supabase.removeChannel(channel);
+      cancelled = true;
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [fetchReservations, enableRealtime]);
 

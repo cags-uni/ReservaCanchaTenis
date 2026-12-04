@@ -1,3 +1,5 @@
+import { validateLocalNumber } from '@/lib/phone';
+
 // ============================================
 // Validation Utilities
 // ============================================
@@ -318,4 +320,42 @@ export function getErrorsRecord(errors: ValidationError[]): Record<string, strin
     record[key] = error.message;
   }
   return record;
+}
+
+// ============================================
+// Customer info with international phone
+// ============================================
+
+export interface CustomerInfoErrors {
+  customerName?: string;
+  customerPhone?: string;
+  customerEmail?: string;
+}
+
+/**
+ * Validates the customer data of a direct (admin) reservation when the phone is
+ * entered as country + national number. Errors are keyed by form field.
+ */
+export function validateCustomerInfoIntl(fields: {
+  customerName: string;
+  customerEmail?: string;
+  phoneIso: string;
+  phoneNumber: string;
+}): CustomerInfoErrors {
+  const errors: CustomerInfoErrors = {};
+
+  const nameError =
+    validators.required(fields.customerName, 'El nombre') ??
+    validators.minLength(fields.customerName, 'El nombre', 2);
+  if (nameError) errors.customerName = nameError.message;
+
+  const phoneMessage = validateLocalNumber(fields.phoneIso, fields.phoneNumber);
+  if (phoneMessage) errors.customerPhone = phoneMessage;
+
+  if (fields.customerEmail?.trim()) {
+    const emailError = validators.email(fields.customerEmail, 'El email');
+    if (emailError) errors.customerEmail = emailError.message;
+  }
+
+  return errors;
 }

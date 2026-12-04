@@ -33,9 +33,8 @@ ON CONFLICT (id) DO UPDATE SET
 -- ============================================
 
 INSERT INTO fare_ranges (id, start_hour, end_hour, price, is_active) VALUES
-  (1, 7, 12, 50.00, true),   -- Morning: S/ 50 (7am-12pm)
-  (2, 12, 17, 60.00, true),  -- Afternoon: S/ 60 (12pm-5pm)
-  (3, 17, 22, 80.00, true)   -- Evening: S/ 80 (5pm-10pm)
+  (1, 7, 18, 30.00, true),   -- Morning & Afternoon: S/ 30 (7am-6pm)
+  (2, 18, 22, 35.00, true)   -- Evening: S/ 35 (6pm-10pm)
 ON CONFLICT (id) DO UPDATE SET
   start_hour = EXCLUDED.start_hour,
   end_hour = EXCLUDED.end_hour,
@@ -48,7 +47,7 @@ ON CONFLICT (id) DO UPDATE SET
 -- ============================================
 
 INSERT INTO settings (key, value, description) VALUES
-  ('club_name', 'Club Leoncio Prado Tenis', 'Name of the tennis club'),
+  ('club_name', 'Club de Tenis Leoncio Prado', 'Name of the tennis club'),
   ('yape_number', '999888777', 'Yape payment phone number'),
   ('plin_number', '999888777', 'Plin payment phone number'),
   ('whatsapp_number', '51999888777', 'WhatsApp contact number for the club'),

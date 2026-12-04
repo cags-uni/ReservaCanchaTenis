@@ -3,6 +3,11 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import React from 'react';
 import Modal from './Modal';
 
+// DOM: dialog > wrapper > [backdrop, content]
+const getBackdrop = () =>
+  screen.getByRole('dialog').querySelector('[aria-hidden="true"]') as HTMLElement;
+const getContent = () => screen.getByRole('dialog').querySelector('.relative') as HTMLElement;
+
 describe('Modal Component', () => {
   it('renders when isOpen is true', () => {
     render(
@@ -63,7 +68,7 @@ describe('Modal Component', () => {
         Content
       </Modal>
     );
-    fireEvent.click(screen.getByRole('dialog').parentElement!);
+    fireEvent.click(getBackdrop());
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
 
@@ -78,7 +83,7 @@ describe('Modal Component', () => {
         Content
       </Modal>
     );
-    fireEvent.click(screen.getByRole('dialog').parentElement!);
+    fireEvent.click(getBackdrop());
     expect(handleClose).not.toHaveBeenCalled();
   });
 
@@ -114,21 +119,21 @@ describe('Modal Component', () => {
         Content
       </Modal>
     );
-    expect(screen.getByRole('dialog').parentElement?.parentElement).toHaveClass('max-w-sm');
+    expect(getContent()).toHaveClass('max-w-sm');
 
     rerender(
       <Modal isOpen={true} onClose={vi.fn()} size="lg">
         Content
       </Modal>
     );
-    expect(screen.getByRole('dialog').parentElement?.parentElement).toHaveClass('max-w-2xl');
+    expect(getContent()).toHaveClass('max-w-3xl');
 
     rerender(
       <Modal isOpen={true} onClose={vi.fn()} size="full">
         Content
       </Modal>
     );
-    expect(screen.getByRole('dialog').parentElement?.parentElement).toHaveClass('max-w-full');
+    expect(getContent()).toHaveClass('max-w-full');
   });
 
   it('hides close button when showCloseButton is false', () => {
@@ -146,7 +151,7 @@ describe('Modal Component', () => {
         Content
       </Modal>
     );
-    expect(screen.getByRole('dialog').parentElement?.parentElement).toHaveClass('custom-modal');
+    expect(getContent()).toHaveClass('custom-modal');
   });
 
   it('has correct aria attributes', () => {

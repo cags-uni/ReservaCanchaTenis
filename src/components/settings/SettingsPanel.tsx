@@ -266,7 +266,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600" />
+        <div role="status" aria-label="Cargando configuración" className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600" />
       </div>
     );
   }
@@ -405,8 +405,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* Opening Hour */}
                 <div>
-                  <label className="label">Hora de Apertura</label>
+                  <label htmlFor="opening-hour" className="label">Hora de Apertura</label>
                   <select
+                    id="opening-hour"
                     className="input"
                     value={settings.openingHour}
                     onChange={(e) => setSettings({ ...settings, openingHour: parseInt(e.target.value, 10) })}
@@ -421,8 +422,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
 
                 {/* Closing Hour */}
                 <div>
-                  <label className="label">Hora de Cierre</label>
+                  <label htmlFor="closing-hour" className="label">Hora de Cierre</label>
                   <select
+                    id="closing-hour"
                     className="input"
                     value={settings.closingHour}
                     onChange={(e) => setSettings({ ...settings, closingHour: parseInt(e.target.value, 10) })}
@@ -437,8 +439,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
 
                 {/* Slot Duration */}
                 <div>
-                  <label className="label">Duración de Turno (minutos)</label>
+                  <label htmlFor="slot-duration" className="label">Duración de Turno (minutos)</label>
                   <select
+                    id="slot-duration"
                     className="input"
                     value={settings.slotDuration}
                     onChange={(e) => setSettings({ ...settings, slotDuration: parseInt(e.target.value, 10) })}
@@ -453,8 +456,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
 
                 {/* Buffer Time */}
                 <div>
-                  <label className="label">Tiempo de Buffer entre Turnos (minutos)</label>
+                  <label htmlFor="buffer-time" className="label">Tiempo de Buffer entre Turnos (minutos)</label>
                   <select
+                    id="buffer-time"
                     className="input"
                     value={settings.bufferTime}
                     onChange={(e) => setSettings({ ...settings, bufferTime: parseInt(e.target.value, 10) })}
@@ -492,21 +496,23 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* Club Name */}
                 <div className="md:col-span-2">
-                  <label className="label">Nombre del Club</label>
+                  <label htmlFor="club-name" className="label">Nombre del Club</label>
                   <input
+                    id="club-name"
                     type="text"
                     className="input"
                     value={settings.clubName}
                     onChange={(e) => setSettings({ ...settings, clubName: e.target.value })}
-                    placeholder="Club Leoncio Prado Tenis"
+                    placeholder="Club de Tenis Leoncio Prado"
                     maxLength={100}
                   />
                 </div>
 
                 {/* Max Days Advance */}
                 <div>
-                  <label className="label">Máximo Días de Anticipación</label>
+                  <label htmlFor="max-days-advance" className="label">Máximo Días de Anticipación</label>
                   <input
+                    id="max-days-advance"
                     type="number"
                     className="input"
                     value={settings.maxDaysAdvance}
@@ -521,8 +527,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
 
                 {/* Default Deposit */}
                 <div>
-                  <label className="label">Deposito por Defecto (S/)</label>
+                  <label htmlFor="default-deposit" className="label">Deposito por Defecto (S/)</label>
                   <input
+                    id="default-deposit"
                     type="number"
                     className="input"
                     value={settings.defaultDeposit}
@@ -537,8 +544,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
 
                 {/* Cancellation Policy */}
                 <div className="md:col-span-2">
-                  <label className="label">Política de Cancelación</label>
+                  <label htmlFor="cancellation-policy" className="label">Política de Cancelación</label>
                   <textarea
+                    id="cancellation-policy"
                     className="input min-h-[100px] resize-y"
                     value={settings.cancellationPolicy}
                     onChange={(e) => setSettings({ ...settings, cancellationPolicy: e.target.value })}

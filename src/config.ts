@@ -3,6 +3,7 @@
  * Centralized access to all environment variables
  * Uses import.meta.env for Vite environment variables
  */
+import { CLUB_NAME } from '@/lib/club';
 
 // Type definitions for environment variables
 interface EnvConfig {
@@ -32,7 +33,7 @@ export const config: EnvConfig = {
     anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
   },
   app: {
-    clubName: import.meta.env.VITE_CLUB_NAME || 'Club Leoncio Prado Tenis',
+    clubName: CLUB_NAME,
     openingHour: Number(import.meta.env.VITE_OPENING_HOUR) || 7,
     closingHour: Number(import.meta.env.VITE_CLOSING_HOUR) || 22,
   },

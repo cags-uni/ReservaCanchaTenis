@@ -1,692 +1,515 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import AdminCalendar from './AdminCalendar';
-import { formatDateToISO } from '@/lib/dateUtils';
 import type { Reservation, Court, ReservationStatus, PaymentStatus } from '@/types';
 
-// Mock dependencies
-vi.mock('@/lib/supabase', () => ({
-  supabase: {
-    from: vi.fn(() => ({
-      select: vi.fn().mockReturnValue({
-        eq: vi.fn().mockReturnValue({
-          order: vi.fn().mockResolvedValue({ data: [], error: null })
-        })
-      }),
-      update: vi.fn().mockReturnValue({
-        eq: vi.fn().mockResolvedValue({ error: null })
-      })
-    }))
-  }
+// Queries the component runs:
+//   courts       -> select('*').eq('is_active', true).order('id')
+//   reservations -> select('*').order('date').order('start_hour') | update({ status }).eq('id', id)
+const mocks = vi.hoisted(() => {
+  const db = {
+    courts: [] as unknown[],
+    reservations: [] as unknown[],
+    reservationsError: null as null | { message: string },
+  };
+  const eqUpdate = vi.fn();
+  const update = vi.fn(() => ({ eq: eqUpdate }));
+  const reservationsSelect = vi.fn(() => ({
+    order: () => ({
+      order: () =>
+        Promise.resolve({
+          data: db.reservationsError ? null : db.reservations,
+          error: db.reservationsError,
+        }),
+    }),
+  }));
+  const courtsSelect = vi.fn(() => ({
+    eq: () => ({ order: () => Promise.resolve({ data: db.courts, error: null }) }),
+  }));
+  const from = vi.fn((table: string) =>
+    table === 'courts' ? { select: courtsSelect } : { select: reservationsSelect, update }
+  );
+  return {
+    db,
+    eqUpdate,
+    update,
+    from,
+    reservationsSelect,
+    blockSlot: vi.fn(),
+    refreshBlocked: vi.fn(),
+  };
+});
+
+vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from } }));
+
+vi.mock('@/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks')>()),
+  useBlockedSlots: () => ({ refresh: mocks.refreshBlocked, blockedSlots: [] }),
 }));
 
-vi.mock('@/hooks', () => ({
-  useBlockedSlots: vi.fn(() => ({
-    refresh: vi.fn(),
-    blockedSlots: []
-  }))
-}));
-
-vi.mock('@/api/reservation', () => ({
-  blockSlot: vi.fn().mockResolvedValue({ success: true, error: null })
-}));
+vi.mock('@/api/reservation', () => ({ blockSlot: mocks.blockSlot }));
 
 vi.mock('@/api/auditLog', () => ({
   createAuditLog: vi.fn().mockResolvedValue({ success: true }),
-  getCurrentAdminUser: vi.fn().mockResolvedValue({ id: 'admin-1', name: 'Admin' })
+  getCurrentAdminUser: vi.fn().mockResolvedValue({ id: 'admin-1', name: 'Admin' }),
 }));
 
+// Fixed "today": Monday, June 15, 2026 (12:00 in Lima)
+const NOW = new Date('2026-06-15T17:00:00Z');
+const TODAY = '2026-06-15';
+
+const mockCourts: Court[] = [
+  { id: 1, name: 'Cancha 1', is_active: true, created_at: '2026-01-01T00:00:00Z' },
+  { id: 2, name: 'Cancha 2', is_active: true, created_at: '2026-01-01T00:00:00Z' },
+];
+
+const makeReservation = (overrides: Partial<Reservation> = {}): Reservation => ({
+  id: '1',
+  court_id: 1,
+  user_id: 'user-1',
+  date: TODAY,
+  start_hour: 10,
+  status: 'pending_confirmation' as ReservationStatus,
+  payment_status: 'pending' as PaymentStatus,
+  price: 50,
+  customer_name: 'Juan P\u00e9rez',
+  customer_phone: '999999999',
+  voucher_url: null,
+  block_reason: null,
+  created_by: null,
+  created_at: '2026-06-01T10:00:00Z',
+  updated_at: '2026-06-01T10:00:00Z',
+  ...overrides,
+});
+
+const pendingJuan = makeReservation();
+const confirmedMaria = makeReservation({
+  id: '2',
+  court_id: 2,
+  start_hour: 14,
+  status: 'confirmed' as ReservationStatus,
+  payment_status: 'paid' as PaymentStatus,
+  price: 60,
+  customer_name: 'Mar\u00eda Garc\u00eda',
+  customer_phone: '888888888',
+});
+
+const renderCalendar = async (reservations: Reservation[] = [pendingJuan, confirmedMaria]) => {
+  mocks.db.reservations = reservations;
+  const view = render(<AdminCalendar />);
+  await screen.findByRole('heading', { level: 2 });
+  return view;
+};
+
+/** Grid cell of a day of the month (June 2026 has no repeated numbers above 4). */
+const cell = (day: number, nth = 0) =>
+  screen.getAllByText(String(day), { selector: 'span' })[nth].closest('div[class*="min-h-"]') as HTMLElement;
+
+const heading = () => screen.getByRole('heading', { level: 2 });
+const money = (amount: string) => new RegExp(`S/\\s*${amount.replace('.', '\\.')}`);
+
 describe('AdminCalendar', () => {
-  const today = new Date();
-  const todayISO = formatDateToISO(today);
-
-  const mockCourts: Court[] = [
-    { id: 1, name: 'Cancha 1', is_active: true, created_at: new Date().toISOString() },
-    { id: 2, name: 'Cancha 2', is_active: true, created_at: new Date().toISOString() }
-  ];
-
-  const mockReservations: Reservation[] = [
-    {
-      id: '1',
-      court_id: 1,
-      user_id: 'user-1',
-      date: todayISO,
-      start_hour: 10,
-      status: 'pending_confirmation' as ReservationStatus,
-      payment_status: 'pending' as PaymentStatus,
-      price: 50,
-      customer_name: 'Juan Pérez',
-      customer_phone: '999999999',
-      voucher_url: null,
-      block_reason: null,
-      created_by: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
-    },
-    {
-      id: '2',
-      court_id: 2,
-      user_id: 'user-2',
-      date: todayISO,
-      start_hour: 14,
-      status: 'confirmed' as ReservationStatus,
-      payment_status: 'paid' as PaymentStatus,
-      price: 60,
-      customer_name: 'María García',
-      customer_phone: '888888888',
-      voucher_url: null,
-      block_reason: null,
-      created_by: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
-    }
-  ];
-
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     vi.clearAllMocks();
+    mocks.db.courts = mockCourts;
+    mocks.db.reservations = [];
+    mocks.db.reservationsError = null;
+    mocks.eqUpdate.mockResolvedValue({ error: null });
+    mocks.blockSlot.mockResolvedValue({ success: true, error: null });
+    mocks.refreshBlocked.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
   });
 
-  // ============================================
-  // Test Group 1: Calendar Display
-  // ============================================
-
-  describe('1. Calendar Display', () => {
-    it('displays calendar header with current month and year', () => {
-      render(<AdminCalendar />);
-
-      // Check that the calendar header contains month name and year
-      const monthNames = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-      const currentMonthName = monthNames[today.getMonth()];
-
-      // Check for header text
-      expect(screen.getByText(currentMonthName)).toBeInTheDocument();
-      expect(screen.getByText(today.getFullYear().toString())).toBeInTheDocument();
-    });
-
-    it('displays day headers (D, L, M, M, J, V, S)', () => {
-      render(<AdminCalendar />);
-
-      expect(screen.getByText('D')).toBeInTheDocument();
-      expect(screen.getByText('L')).toBeInTheDocument();
-      expect(screen.getByText('M')).toBeInTheDocument();
-      expect(screen.getByText('J')).toBeInTheDocument();
-      expect(screen.getByText('V')).toBeInTheDocument();
-      expect(screen.getByText('S')).toBeInTheDocument();
-    });
-
-    it('displays navigation buttons for previous and next month', () => {
-      render(<AdminCalendar />);
-
-      // Previous month button
-      const prevButton = screen.getByLabelText('Mes anterior');
-      expect(prevButton).toBeInTheDocument();
-
-      // Next month button
-      const nextButton = screen.getByLabelText('Mes siguiente');
-      expect(nextButton).toBeInTheDocument();
-    });
-
-    it('displays "Hoy" button for navigation to current month', () => {
-      render(<AdminCalendar />);
-
-      expect(screen.getByText('Hoy')).toBeInTheDocument();
-    });
-
-    it('navigates to previous month when clicking prev button', () => {
-      render(<AdminCalendar />);
-
-      const prevButton = screen.getByLabelText('Mes anterior');
-      fireEvent.click(prevButton);
-
-      const previousMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      const prevMonthName = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'][previousMonth.getMonth()];
-
-      expect(screen.getByText(prevMonthName)).toBeInTheDocument();
-    });
-
-    it('navigates to next month when clicking next button', () => {
-      render(<AdminCalendar />);
-
-      const nextButton = screen.getByLabelText('Mes siguiente');
-      fireEvent.click(nextButton);
-
-      const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-      const nextMonthName = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'][nextMonth.getMonth()];
-
-      expect(screen.getByText(nextMonthName)).toBeInTheDocument();
-    });
-
-    it('returns to today\'s month when clicking "Hoy" button', () => {
-      // Navigate to a different month first
-      const nextButton = screen.getByLabelText('Mes siguiente');
-      fireEvent.click(nextButton);
-
-      // Click "Hoy" button
-      const todayButton = screen.getByText('Hoy');
-      fireEvent.click(todayButton);
-
-      // Verify we're back to current month
-      const currentMonthName = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'][today.getMonth()];
-      expect(screen.getByText(currentMonthName)).toBeInTheDocument();
-    });
-
-    it('displays calendar grid with days', () => {
-      render(<AdminCalendar />);
-
-      // Calendar grid should have multiple day cells
-      const dayCells = screen.getAllByRole('button').filter(btn => /^\d+$/.test(btn.textContent || ''));
-      expect(dayCells.length).toBeGreaterThan(20); // At least 4 weeks of days
-    });
-
-    it('highlights today\'s date with green background', () => {
-      render(<AdminCalendar />);
-
-      // Find the cell containing today's date
-      const todayCell = screen.getByLabelText(new RegExp(`.*${today.getDate()}.*`));
-      expect(todayCell).toBeInTheDocument();
-    });
-  });
-
-  // ============================================
-  // Test Group 2: Filtering by Court
-  // ============================================
-
-  describe('2. Filtering by Court', () => {
-    it('displays court filter buttons (Todas, Cancha 1, Cancha 2)', () => {
-      render(<AdminCalendar />);
-
-      expect(screen.getByText('Todas las canchas')).toBeInTheDocument();
-      expect(screen.getByText('Cancha 1')).toBeInTheDocument();
-      expect(screen.getByText('Cancha 2')).toBeInTheDocument();
-    });
-
-    it('has "Todas las canchas" selected by default', () => {
-      render(<AdminCalendar />);
-
-      const allCourtsButton = screen.getByRole('button', { name: /Todas las canchas/i });
-      expect(allCourtsButton).toHaveClass('bg-green-600');
-    });
-
-    it('filters to show only Cancha 1 when selected', () => {
-      render(<AdminCalendar />);
-
-      const canch1Button = screen.getByRole('button', { name: /Cancha 1/i });
-      fireEvent.click(canch1Button);
-
-      expect(canch1Button).toHaveClass('bg-green-600');
-    });
-
-    it('filters to show only Cancha 2 when selected', () => {
-      render(<AdminCalendar />);
-
-      const canch2Button = screen.getByRole('button', { name: /Cancha 2/i });
-      fireEvent.click(canch2Button);
-
-      expect(canch2Button).toHaveClass('bg-green-600');
-    });
-
-    it('displays status filter dropdown', () => {
-      render(<AdminCalendar />);
-
-      expect(screen.getByRole('combobox')).toBeInTheDocument();
-    });
-  });
-
-  // ============================================
-  // Test Group 3: Reservation Display & Color Coding
-  // ============================================
-
-  describe('3. Reservation Display & Color Coding', () => {
-    it('displays status color legend', () => {
-      render(<AdminCalendar />);
-
-      expect(screen.getByText('Confirmado/Pagado')).toBeInTheDocument();
-      expect(screen.getByText('Pendiente')).toBeInTheDocument();
-      expect(screen.getByText('Rechazado/Bloqueado')).toBeInTheDocument();
-      expect(screen.getByText('Completado')).toBeInTheDocument();
-    });
-
-    it('shows reservations as colored events on calendar', () => {
-      render(<AdminCalendar />);
-
-      // Should find event buttons with specific colors
-      // Pending = yellow, Confirmed = green
-      const eventButtons = screen.getAllByRole('button').filter(btn =>
-        btn.className.includes('bg-green') || btn.className.includes('bg-yellow')
-      );
-      expect(eventButtons.length).toBeGreaterThan(0);
-    });
-
-    it('displays pending confirmation reservations with yellow color', () => {
-      render(<AdminCalendar />);
-
-      // Find pending reservation (Juan Pérez)
-      const pendingReservation = screen.getByText('Juan Pérez');
-      expect(pendingReservation).toBeInTheDocument();
-    });
-
-    it('displays confirmed reservations with green color', () => {
-      render(<AdminCalendar />);
-
-      // Find confirmed reservation (María García)
-      const confirmedReservation = screen.getByText('María García');
-      expect(confirmedReservation).toBeInTheDocument();
-    });
-
-    it('displays time for each reservation on calendar', () => {
-      render(<AdminCalendar />);
-
-      // Should show time in 12-hour format
-      expect(screen.getByText(/10:00|2:00/i)).toBeInTheDocument();
-    });
-
-    it('displays court name with reservation', () => {
-      render(<AdminCalendar />);
-
-      // Should show court names (Cancha 1, Cancha 2)
-      expect(screen.getByText('Cancha 1')).toBeInTheDocument();
-      expect(screen.getByText('Cancha 2')).toBeInTheDocument();
-    });
-  });
-
-  // ============================================
-  // Test Group 4: Clicking Reservations & Detail Modal
-  // ============================================
-
-  describe('4. Clicking Reservations & Detail Modal', () => {
-    it('opens detail modal when clicking a reservation', () => {
-      render(<AdminCalendar />);
-
-      // Click on a reservation
-      const reservation = screen.getByText('Juan Pérez');
-      fireEvent.click(reservation);
-
-      // Modal should be open
-      expect(screen.getByText('Detalles de Reserva')).toBeInTheDocument();
-    });
-
-    it('displays reservation details in modal', () => {
-      render(<AdminCalendar />);
-
-      // Click on reservation
-      fireEvent.click(screen.getByText('Juan Pérez'));
-
-      // Check modal content
-      expect(screen.getByText('Datos del Cliente')).toBeInTheDocument();
-      expect(screen.getByText('Detalles de la Reserva')).toBeInTheDocument();
-      expect(screen.getByText('Pendiente')).toBeInTheDocument();
-    });
-
-    it('displays customer name in detail modal', () => {
-      render(<AdminCalendar />);
-
-      fireEvent.click(screen.getByText('Juan Pérez'));
-
-      expect(screen.getByText('Juan Pérez')).toBeInTheDocument();
-    });
-
-    it('displays phone number in detail modal', () => {
-      render(<AdminCalendar />);
-
-      fireEvent.click(screen.getByText('Juan Pérez'));
-
-      expect(screen.getByText('999999999')).toBeInTheDocument();
-    });
-
-    it('displays date and time in detail modal', () => {
-      render(<AdminCalendar />);
-
-      fireEvent.click(screen.getByText('Juan Pérez'));
-
-      expect(screen.getByText(today.getDate().toString())).toBeInTheDocument();
-      expect(screen.getByText(/10:00/i)).toBeInTheDocument();
-    });
-
-    it('displays price in detail modal', () => {
-      render(<AdminCalendar />);
-
-      fireEvent.click(screen.getByText('Juan Pérez'));
-
-      expect(screen.getByText('S/')).toBeInTheDocument(); // Peruvian Soles
-    });
-
-    it('can close detail modal', () => {
-      render(<AdminCalendar />);
-
-      // Open modal
-      fireEvent.click(screen.getByText('Juan Pérez'));
-      expect(screen.getByText('Detalles de Reserva')).toBeInTheDocument();
-
-      // Close modal (click a cancel or close button)
-      const closeButton = screen.getByRole('button', { name: /cerrar|cancelar/i });
-      if (closeButton) {
-        fireEvent.click(closeButton);
-      } else {
-        // Click outside by finding the modal backdrop and clicking
-        const modalBackdrop = screen.getByTestId('modal-backdrop');
-        fireEvent.click(modalBackdrop);
-      }
-    });
-  });
-
-  // ============================================
-  // Test Group 5: Creating Reservations
-  // ============================================
-
-  describe('5. Creating Reservations', () => {
-    it('displays day detail section with time slots', () => {
-      render(<AdminCalendar />);
-
-      // Day detail section should be visible
-      expect(screen.getByText('Detalles del')).toBeInTheDocument();
-    });
-
-    it('displays time slots for the selected day', () => {
-      render(<AdminCalendar />);
-
-      // Should show time slots from 7:00 AM onwards
-      expect(screen.getByText('7:00 AM')).toBeInTheDocument();
-      expect(screen.getByText('8:00 AM')).toBeInTheDocument();
-    });
-
-    it('shows available slots with green indicator', () => {
-      render(<AdminCalendar />);
-
-      // Find available slots
-      const availableSlot = screen.getByText('Disponible');
-      expect(availableSlot).toBeInTheDocument();
-    });
-
-    it('shows click to block indicator for available slots', () => {
-      render(<AdminCalendar />);
-
-      // Should show text indicating you can click to block
-      expect(screen.getByText(/Click para bloquear/i)).toBeInTheDocument();
-    });
-
-    it('opens block modal when clicking empty slot', () => {
-      render(<AdminCalendar />);
-
-      // Click on an available time slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Block modal should open
-      expect(screen.getByText('Bloquear horario')).toBeInTheDocument();
-    });
-  });
-
-  // ============================================
-  // Test Group 6: Blocking Slots
-  // ============================================
-
-  describe('6. Blocking Slots', () => {
-    it('displays block modal when clicking empty slot', () => {
-      render(<AdminCalendar />);
-
-      // Click an available slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Modal title should be visible
-      expect(screen.getByText('Bloquear horario')).toBeInTheDocument();
-    });
-
-    it('shows selected date and time in block modal', () => {
-      render(<AdminCalendar />);
-
-      // Click an available slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Should show the date
-      expect(screen.getByText(/\d{2}\/\d{2}\/\d{4}/)).toBeInTheDocument();
-    });
-
-    it('has reason textarea in block modal', () => {
-      render(<AdminCalendar />);
-
-      // Click an available slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Should have textarea for reason
-      const textarea = screen.getByPlaceholderText(/Motivo/i);
-      expect(textarea).toBeInTheDocument();
-    });
-
-    it('can enter block reason', () => {
-      render(<AdminCalendar />);
-
-      // Click an available slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Enter reason
-      const textarea = screen.getByPlaceholderText(/Motivo/i);
-      fireEvent.change(textarea, { target: { value: 'Mantenimiento' } });
-
-      expect(textarea).toHaveValue('Mantenimiento');
-    });
-
-    it('shows error if reason is empty when submitting', () => {
-      render(<AdminCalendar />);
-
-      // Click an available slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Click block without reason
-      const blockButton = screen.getByRole('button', { name: /Bloquear/i });
-      fireEvent.click(blockButton);
-
-      // Should show error
-      expect(screen.getByText(/motivo es obligatorio/i)).toBeInTheDocument();
-    });
-
-    it('has cancel button in block modal', () => {
-      render(<AdminCalendar />);
-
-      // Click an available slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Cancel button should exist
-      expect(screen.getByRole('button', { name: /Cancelar/i })).toBeInTheDocument();
-    });
-
-    it('can close block modal with cancel button', () => {
-      render(<AdminCalendar />);
-
-      // Click an available slot
-      const availableSlot = screen.getByText('Disponible');
-      const slotRow = availableSlot.closest('div.flex');
-      if (slotRow) {
-        fireEvent.click(slotRow);
-      }
-
-      // Click cancel
-      const cancelButton = screen.getByRole('button', { name: /Cancelar/i });
-      fireEvent.click(cancelButton);
-
-      // Modal should be closed
-      expect(screen.queryByText('Bloquear horario')).not.toBeInTheDocument();
-    });
-  });
-
-  // ============================================
-  // Test Group 7: Day Detail View
-  // ============================================
-
-  describe('7. Day Detail View', () => {
-    it('displays day detail panel', () => {
-      render(<AdminCalendar />);
-
-      expect(screen.getByText(/Detalles del/i)).toBeInTheDocument();
-    });
-
-    it('shows the selected date in day detail header', () => {
-      render(<AdminCalendar />);
-
-      // Should show today's date in day detail
-      const dayName = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][today.getDay()];
-      expect(screen.getByText(dayName)).toBeInTheDocument();
-    });
-
-    it('displays time slots with status', () => {
-      render(<AdminCalendar />);
-
-      // Should show time slots from 7:00 to 22:00
-      expect(screen.getByText('7:00 AM')).toBeInTheDocument();
-      expect(screen.getByText('21:00 PM')).toBeInTheDocument();
-    });
-
-    it('shows reservations in day detail with court and customer info', () => {
-      render(<AdminCalendar />);
-
-      // Should show both reservations
-      expect(screen.getByText('Cancha 1')).toBeInTheDocument();
-      expect(screen.getByText('Cancha 2')).toBeInTheDocument();
-      expect(screen.getByText('Juan Pérez')).toBeInTheDocument();
-      expect(screen.getByText('María García')).toBeInTheDocument();
-    });
-
-    it('can change selected day by clicking calendar cell', () => {
-      render(<AdminCalendar />);
-
-      // Click on a different day cell
-      const dayButtons = screen.getAllByRole('button').filter(btn => {
-        const text = btn.textContent || '';
-        return /^\d+$/.test(text) && parseInt(text) !== today.getDate();
-      });
-
-      if (dayButtons.length > 0) {
-        fireEvent.click(dayButtons[0]);
-
-        // Day detail should update
-        const dayDetailHeader = screen.getByText(/Detalles del/i);
-        expect(dayDetailHeader).toBeInTheDocument();
-      }
-    });
-
-    it('shows blocked slots with appropriate styling', () => {
-      // Create a mock with a blocked reservation
-      const blockedReservations: Reservation[] = [
-        {
-          ...mockReservations[0],
-          id: '3',
-          block_reason: 'Mantenimiento',
-          status: 'rejected'
-        }
-      ];
-
-      render(<AdminCalendar />);
-
-      // Blocked slots should have red styling
-      expect(screen.getByText('Rechazado/Bloqueado')).toBeInTheDocument();
-    });
-  });
-
-  // ============================================
-  // Test Group 8: Edge Cases & Error Handling
-  // ============================================
-
-  describe('8. Edge Cases & Error Handling', () => {
-    it('displays loading skeleton when loading', () => {
-      render(<AdminCalendar />);
-
-      // Skeleton should show initially
-      expect(screen.getByTestId('calendar-skeleton')).toBeInTheDocument();
-    });
-
-    it('displays error state when data fails to load', () => {
-      // Mock error in data loading
-      vi.mocked(supabase.from).mockImplementationOnce(() => ({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            order: vi.fn().mockResolvedValue({ data: null, error: { message: 'Error loading' } })
-          })
-        })
+  describe('Loading and errors', () => {
+    it('shows a skeleton while the data loads', async () => {
+      let resolveReservations: (value: { data: unknown[]; error: null }) => void = () => {};
+      mocks.reservationsSelect.mockImplementationOnce(() => ({
+        order: () => ({ order: () => new Promise((resolve) => (resolveReservations = resolve)) }),
       }));
 
-      render(<AdminCalendar />);
+      const { container } = render(<AdminCalendar />);
+      expect(container.querySelector('.animate-pulse')).not.toBeNull();
+      expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument();
 
-      // Should show error message
-      expect(screen.getByText(/Error/i)).toBeInTheDocument();
+      // Let the courts query finish, then release the reservations one
+      await waitFor(() => expect(mocks.reservationsSelect).toHaveBeenCalled());
+      resolveReservations({ data: [], error: null });
+      expect(await screen.findByRole('heading', { level: 2 })).toBeInTheDocument();
     });
 
-    it('displays empty state when no reservations exist', () => {
+    it('shows the error with a retry button', async () => {
+      mocks.db.reservationsError = { message: 'Sin conexi\u00f3n' };
       render(<AdminCalendar />);
 
-      // Should show available slots even without reservations
-      expect(screen.getByText('Disponible')).toBeInTheDocument();
-    });
+      expect(await screen.findByText(/Sin conexi\u00f3n/)).toBeInTheDocument();
 
-    it('handles month navigation correctly across year boundaries', () => {
-      render(<AdminCalendar />);
-
-      // Navigate to previous month multiple times to cross year boundary
-      const prevButton = screen.getByLabelText('Mes anterior');
-      fireEvent.click(prevButton);
-      fireEvent.click(prevButton);
-      fireEvent.click(prevButton);
-
-      // Should still display valid month and year
-      expect(screen.getByText(/\d{4}/)).toBeInTheDocument();
+      mocks.db.reservationsError = null;
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      expect(await screen.findByRole('heading', { level: 2 })).toBeInTheDocument();
     });
   });
 
-  // ============================================
-  // Test Group 9: Responsive & Accessibility
-  // ============================================
+  describe('Calendar display', () => {
+    it('shows the current month and year', async () => {
+      await renderCalendar();
+      expect(heading()).toHaveTextContent('Junio de 2026');
+    });
 
-  describe('9. Responsive & Accessibility', () => {
-    it('has proper ARIA labels for navigation buttons', () => {
-      render(<AdminCalendar />);
+    it('shows the day headers (D L M M J V S)', async () => {
+      await renderCalendar();
+      for (const letter of ['D', 'L', 'J', 'V', 'S']) {
+        expect(screen.getAllByText(letter, { selector: 'div' })).toHaveLength(1);
+      }
+      expect(screen.getAllByText('M', { selector: 'div' })).toHaveLength(2);
+    });
 
+    it('has navigation buttons and a "Hoy" button', async () => {
+      await renderCalendar();
       expect(screen.getByLabelText('Mes anterior')).toBeInTheDocument();
       expect(screen.getByLabelText('Mes siguiente')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Hoy' })).toBeInTheDocument();
     });
 
-    it('calendar has proper role structure', () => {
-      render(<AdminCalendar />);
+    it('navigates between months and back to today', async () => {
+      await renderCalendar();
 
-      // Calendar region should have role="region" or similar
-      const calendar = screen.getByRole('region');
-      expect(calendar).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Mes anterior'));
+      expect(heading()).toHaveTextContent('Mayo de 2026');
+
+      fireEvent.click(screen.getByLabelText('Mes siguiente'));
+      fireEvent.click(screen.getByLabelText('Mes siguiente'));
+      expect(heading()).toHaveTextContent('Julio de 2026');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Hoy' }));
+      expect(heading()).toHaveTextContent('Junio de 2026');
     });
 
-    it('day cells are keyboard accessible', () => {
-      render(<AdminCalendar />);
+    it('draws at least five weeks of days', async () => {
+      const { container } = await renderCalendar();
+      expect(container.querySelectorAll('div[class*="min-h-"]').length).toBeGreaterThanOrEqual(35);
+    });
 
-      // Should have focusable elements
-      const focusableElements = screen.getAllByRole('button');
-      expect(focusableElements.length).toBeGreaterThan(0);
+    it("highlights today's date", async () => {
+      await renderCalendar();
+      expect(screen.getByText('15', { selector: 'span' })).toHaveClass('bg-green-600');
+    });
+  });
+
+  describe('Reservations on the calendar', () => {
+    it("shows each day's reservations as events with court and time", async () => {
+      await renderCalendar();
+      const events = within(cell(15)).getAllByRole('button');
+      expect(events).toHaveLength(2);
+      expect(events[0]).toHaveTextContent('Cancha 1');
+      expect(events[0]).toHaveTextContent('10:00 AM');
+      expect(events[1]).toHaveTextContent('Cancha 2');
+      expect(events[1]).toHaveTextContent('2:00 PM');
+    });
+
+    it('colors events by status', async () => {
+      const blocked = makeReservation({
+        id: '3',
+        start_hour: 16,
+        customer_name: 'BLOQUEADO',
+        block_reason: 'Mantenimiento',
+      });
+      await renderCalendar([pendingJuan, confirmedMaria, blocked]);
+
+      const [pending, confirmed, blockedEvent] = within(cell(15)).getAllByRole('button');
+      expect(pending).toHaveClass('bg-yellow-100');
+      expect(confirmed).toHaveClass('bg-green-100');
+      expect(blockedEvent).toHaveClass('bg-red-100');
+    });
+
+    it('shows only three events per day and counts the rest', async () => {
+      const many = [8, 9, 10, 11, 12].map((hour) => makeReservation({ id: `r${hour}`, start_hour: hour }));
+      await renderCalendar(many);
+
+      expect(within(cell(15)).getAllByRole('button')).toHaveLength(3);
+      expect(within(cell(15)).getByText('+2 m\u00e1s')).toBeInTheDocument();
+    });
+
+    it('ignores reservations of other months', async () => {
+      await renderCalendar([makeReservation({ date: '2026-07-15' })]);
+      expect(within(cell(15)).queryAllByRole('button')).toHaveLength(0);
+    });
+
+    it('has a color legend', async () => {
+      await renderCalendar();
+      expect(screen.getByText('Confirmado/Pagado')).toBeInTheDocument();
+      expect(screen.getByText('Rechazado/Bloqueado')).toBeInTheDocument();
+      // "Completado" is also an option of the status filter, so scope it to the legend
+      expect(screen.getByText('Completado', { selector: 'span' })).toBeInTheDocument();
+    });
+  });
+
+  describe('Filtering', () => {
+    it('offers the court filters and selects "Todas las canchas" by default', async () => {
+      await renderCalendar();
+      expect(screen.getByRole('button', { name: 'Todas las canchas' })).toHaveClass('bg-green-600');
+      expect(screen.getByRole('button', { name: 'Cancha 1' })).not.toHaveClass('bg-green-600');
+      expect(screen.getByRole('button', { name: 'Cancha 2' })).not.toHaveClass('bg-green-600');
+    });
+
+    it('filters the events by court', async () => {
+      await renderCalendar();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancha 1' }));
+      let events = within(cell(15)).getAllByRole('button');
+      expect(events).toHaveLength(1);
+      expect(events[0]).toHaveTextContent('Cancha 1');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancha 2' }));
+      events = within(cell(15)).getAllByRole('button');
+      expect(events).toHaveLength(1);
+      expect(events[0]).toHaveTextContent('Cancha 2');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Todas las canchas' }));
+      expect(within(cell(15)).getAllByRole('button')).toHaveLength(2);
+    });
+
+    it('filters the events by status', async () => {
+      await renderCalendar();
+      const select = screen.getByRole('combobox');
+
+      expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'Todos los estados',
+        'Pendiente',
+        'Confirmado',
+        'Pagado',
+        'Rechazado',
+        'Bloqueado',
+        'Completado',
+      ]);
+
+      fireEvent.change(select, { target: { value: 'confirmed' } });
+      const events = within(cell(15)).getAllByRole('button');
+      expect(events).toHaveLength(1);
+      expect(events[0]).toHaveTextContent('Cancha 2');
+
+      fireEvent.change(select, { target: { value: 'all' } });
+      expect(within(cell(15)).getAllByRole('button')).toHaveLength(2);
+    });
+
+    it('also filters the selected day detail', async () => {
+      await renderCalendar();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancha 2' }));
+
+      expect(screen.queryByText('Juan P\u00e9rez')).not.toBeInTheDocument();
+      expect(screen.getByText('Mar\u00eda Garc\u00eda')).toBeInTheDocument();
+    });
+  });
+
+  describe('Selected day detail', () => {
+    it('titles the detail with the day name and date', async () => {
+      await renderCalendar();
+      expect(screen.getByText('Detalles del Lunes 15/06/2026')).toBeInTheDocument();
+    });
+
+    it('changes the detail when another day is clicked', async () => {
+      await renderCalendar();
+      fireEvent.click(screen.getByText('20', { selector: 'span' }));
+      expect(screen.getByText('Detalles del S\u00e1bado 20/06/2026')).toBeInTheDocument();
+    });
+
+    it('lists the hours from 7:00 AM to 9:00 PM', async () => {
+      await renderCalendar([]);
+      expect(screen.getAllByText('Disponible')).toHaveLength(15);
+      expect(screen.getByText('7:00 AM')).toBeInTheDocument();
+      expect(screen.getByText('9:00 PM')).toBeInTheDocument();
+    });
+
+    it('shows who booked each hour and keeps free hours as "Disponible"', async () => {
+      await renderCalendar();
+      expect(screen.getByText('Juan P\u00e9rez')).toBeInTheDocument();
+      expect(screen.getByText('Mar\u00eda Garc\u00eda')).toBeInTheDocument();
+      expect(screen.getAllByText('Disponible')).toHaveLength(13);
+    });
+
+    it('shows the block reason of blocked hours', async () => {
+      await renderCalendar([
+        makeReservation({ customer_name: 'BLOQUEADO', block_reason: 'Mantenimiento' }),
+      ]);
+      expect(screen.getByText('Bloqueado: Mantenimiento')).toBeInTheDocument();
+    });
+  });
+
+  describe('Reservation detail', () => {
+    const openJuan = async () => {
+      await renderCalendar();
+      fireEvent.click(within(cell(15)).getAllByRole('button')[0]);
+      return screen.findByRole('dialog');
+    };
+
+    it('opens with the customer, date, time and price', async () => {
+      const dialog = await openJuan();
+
+      expect(within(dialog).getByText('Detalles de Reserva')).toBeInTheDocument();
+      expect(within(dialog).getByText('Juan P\u00e9rez')).toBeInTheDocument();
+      expect(within(dialog).getByText('999999999')).toBeInTheDocument();
+      expect(within(dialog).getByText('15/06/2026')).toBeInTheDocument();
+      expect(within(dialog).getByText('10:00 - 11:00')).toBeInTheDocument();
+      expect(within(dialog).getByText(money('50.00'))).toBeInTheDocument();
+    });
+
+    it('shows the reservation and payment status', async () => {
+      const dialog = await openJuan();
+      expect(within(dialog).getAllByText('Pendiente')).toHaveLength(2);
+    });
+
+    it('closes with the close button', async () => {
+      await openJuan();
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar modal' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('offers confirm and cancel only for pending reservations', async () => {
+      const dialog = await openJuan();
+      expect(within(dialog).getByRole('button', { name: 'Confirmar' })).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar modal' }));
+      fireEvent.click(within(cell(15)).getAllByRole('button')[1]); // confirmed reservation
+      const confirmedDialog = await screen.findByRole('dialog');
+      expect(within(confirmedDialog).queryByRole('button', { name: 'Confirmar' })).not.toBeInTheDocument();
+    });
+
+    it('confirms the reservation', async () => {
+      const dialog = await openJuan();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar' }));
+
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ status: 'confirmed' }));
+      expect(mocks.eqUpdate).toHaveBeenCalledWith('id', '1');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('requires a reason before cancelling', async () => {
+      const user = userEvent.setup();
+      const dialog = await openJuan();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+
+      const confirmCancel = within(dialog).getByRole('button', { name: 'S\u00ed, cancelar reserva' });
+      expect(confirmCancel).toBeDisabled();
+
+      await user.type(within(dialog).getByPlaceholderText('Motivo de la cancelaci\u00f3n'), 'No asisti\u00f3');
+      expect(confirmCancel).toBeEnabled();
+      await user.click(confirmCancel);
+
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ status: 'rejected' }));
+      expect(mocks.eqUpdate).toHaveBeenCalledWith('id', '1');
+    });
+
+    it('can back out of the cancellation', async () => {
+      const dialog = await openJuan();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'No, mantener' }));
+
+      expect(within(dialog).getByRole('button', { name: 'Confirmar' })).toBeInTheDocument();
+      expect(mocks.update).not.toHaveBeenCalled();
+    });
+
+    it('shows the block reason and the voucher link when present', async () => {
+      await renderCalendar([
+        makeReservation({
+          block_reason: 'Mantenimiento',
+          voucher_url: 'https://example.com/voucher.jpg',
+        }),
+      ]);
+      fireEvent.click(within(cell(15)).getAllByRole('button')[0]);
+      const dialog = await screen.findByRole('dialog');
+
+      expect(within(dialog).getByText('Mantenimiento')).toBeInTheDocument();
+      expect(within(dialog).getByRole('link', { name: /Ver comprobante/ })).toHaveAttribute(
+        'href',
+        'https://example.com/voucher.jpg'
+      );
+    });
+  });
+
+  describe('Blocking a slot', () => {
+    const openBlockModal = async (reservations: Reservation[] = []) => {
+      await renderCalendar(reservations);
+      // The 7:00 AM row is free: clicking it opens the block form
+      fireEvent.click(screen.getAllByText('Disponible')[0]);
+      return screen.findByRole('dialog');
+    };
+
+    it('opens the block form for the clicked hour (court 1 when no court is filtered)', async () => {
+      const dialog = await openBlockModal();
+      expect(within(dialog).getByText('Bloquear horario - Cancha 1')).toBeInTheDocument();
+      expect(within(dialog).getByText('Fecha: 15/06/2026')).toBeInTheDocument();
+      expect(within(dialog).getByText('Hora: 7:00 AM')).toBeInTheDocument();
+    });
+
+    it('uses the filtered court', async () => {
+      await renderCalendar([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancha 2' }));
+      fireEvent.click(screen.getAllByText('Disponible')[0]);
+
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Bloquear horario - Cancha 2')).toBeInTheDocument();
+    });
+
+    it('does not open for an hour that already has a reservation', async () => {
+      await renderCalendar();
+      fireEvent.click(screen.getByText('Juan P\u00e9rez'));
+      // The click opens the reservation detail, not the block form
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Detalles de Reserva')).toBeInTheDocument();
+    });
+
+    it('requires a reason', async () => {
+      const dialog = await openBlockModal();
+      fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+
+      expect(await within(dialog).findByText('El motivo es obligatorio')).toBeInTheDocument();
+      expect(mocks.blockSlot).not.toHaveBeenCalled();
+    });
+
+    it('blocks the slot, refreshes the data and closes', async () => {
+      const user = userEvent.setup();
+      const dialog = await openBlockModal();
+
+      await user.type(within(dialog).getByPlaceholderText('Ej: Mantenimiento...'), '  Torneo  ');
+      fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+
+      await waitFor(() => {
+        expect(mocks.blockSlot).toHaveBeenCalledWith({
+          courtId: 1,
+          date: '2026-06-15',
+          startHour: 7,
+          endHour: 8,
+          reason: 'Torneo',
+        });
+      });
+      await waitFor(() => expect(mocks.refreshBlocked).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('shows the error when blocking fails', async () => {
+      mocks.blockSlot.mockResolvedValue({ success: false, error: 'Horario ocupado' });
+      const user = userEvent.setup();
+      const dialog = await openBlockModal();
+
+      await user.type(within(dialog).getByPlaceholderText('Ej: Mantenimiento...'), 'Torneo');
+      fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+
+      expect(await screen.findByText(/Horario ocupado/)).toBeInTheDocument();
+    });
+
+    it('closes without blocking when cancelled', async () => {
+      const dialog = await openBlockModal();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(mocks.blockSlot).not.toHaveBeenCalled();
     });
   });
 });

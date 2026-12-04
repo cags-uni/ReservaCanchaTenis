@@ -42,21 +42,21 @@ describe('VoucherUpload', () => {
     it('renders drag & drop zone with correct label', () => {
       renderComponent();
 
-      expect(screen.getByText('Subir voucher')).toBeInTheDocument();
+      expect(screen.getByText('Subir comprobante')).toBeInTheDocument();
       expect(screen.getByText('JPG o PNG, máx. 5MB')).toBeInTheDocument();
     });
 
     it('renders upload zone as clickable', () => {
       renderComponent();
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
       expect(uploadZone).toBeInTheDocument();
     });
 
     it('has hidden file input with correct accept attribute', () => {
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       expect(fileInput).toBeInTheDocument();
       expect(fileInput.accept).toBe('.jpg,.jpeg,.png,image/jpeg,image/png');
       expect(fileInput.type).toBe('file');
@@ -66,7 +66,7 @@ describe('VoucherUpload', () => {
       renderComponent({ className: 'custom-class' });
 
       // The outer div should have the custom class
-      const container = screen.getByRole('button', { name: /Área para subir voucher/ }).closest('.relative');
+      const container = screen.getByRole('button', { name: /Área para subir comprobante/ }).closest('.relative');
       expect(container).toHaveClass('custom-class');
     });
   });
@@ -82,7 +82,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).toHaveBeenCalledTimes(1);
@@ -95,7 +95,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
       expect(onUpload).toHaveBeenCalledTimes(1);
 
@@ -116,7 +116,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).toHaveBeenCalledWith(mockFile);
@@ -128,7 +128,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).toHaveBeenCalledWith(mockFile);
@@ -140,7 +140,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).not.toHaveBeenCalled();
@@ -152,7 +152,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).not.toHaveBeenCalled();
@@ -164,7 +164,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).not.toHaveBeenCalled();
@@ -182,7 +182,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).toHaveBeenCalledWith(mockFile);
@@ -194,7 +194,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).toHaveBeenCalledWith(mockFile);
@@ -206,7 +206,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).not.toHaveBeenCalled();
@@ -218,7 +218,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).not.toHaveBeenCalled();
@@ -245,7 +245,7 @@ describe('VoucherUpload', () => {
     it('shows drag over state when file is dragged over', () => {
       renderComponent();
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
 
       fireEvent.dragOver(uploadZone);
 
@@ -258,7 +258,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
 
       fireEvent.dragOver(uploadZone);
       fireEvent.drop(uploadZone, {
@@ -275,7 +275,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
 
       fireEvent.drop(uploadZone, {
         dataTransfer: {
@@ -291,7 +291,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
 
       fireEvent.drop(uploadZone, {
         dataTransfer: {
@@ -305,7 +305,7 @@ describe('VoucherUpload', () => {
     it('resets drag over state when drag leaves', () => {
       renderComponent();
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
 
       fireEvent.dragOver(uploadZone);
       expect(uploadZone).toHaveClass('bg-green-50');
@@ -325,7 +325,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      const image = screen.getByAltText('Voucher de pago');
+      const image = screen.getByAltText('Comprobante de pago');
       expect(image).toBeInTheDocument();
       expect(image).toHaveAttribute('src', previewUrl);
     });
@@ -335,7 +335,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      expect(screen.queryByText('Subir voucher')).not.toBeInTheDocument();
+      expect(screen.queryByText('Subir comprobante')).not.toBeInTheDocument();
     });
 
     it('shows preview container with correct border color when no error', () => {
@@ -343,7 +343,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      const previewContainer = screen.getByAltText('Voucher de pago').closest('div');
+      const previewContainer = screen.getByAltText('Comprobante de pago').closest('div');
       expect(previewContainer).toHaveClass('border-green-200');
     });
 
@@ -353,7 +353,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl, error });
 
-      const previewContainer = screen.getByAltText('Voucher de pago').closest('div');
+      const previewContainer = screen.getByAltText('Comprobante de pago').closest('div');
       expect(previewContainer).toHaveClass('border-red-500');
     });
   });
@@ -368,7 +368,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      expect(screen.getByLabelText('Eliminar voucher')).toBeInTheDocument();
+      expect(screen.getByLabelText('Eliminar comprobante')).toBeInTheDocument();
     });
 
     it('calls onRemove when remove button is clicked', async () => {
@@ -377,7 +377,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      const removeButton = screen.getByLabelText('Eliminar voucher');
+      const removeButton = screen.getByLabelText('Eliminar comprobante');
       await user.click(removeButton);
 
       expect(onRemove).toHaveBeenCalledTimes(1);
@@ -393,7 +393,7 @@ describe('VoucherUpload', () => {
       renderComponent({ isUploading: true, uploadProgress: 50 });
 
       expect(screen.getByRole('progressbar')).toBeInTheDocument();
-      expect(screen.getByText('Subiendo voucher...')).toBeInTheDocument();
+      expect(screen.getByText('Subiendo comprobante...')).toBeInTheDocument();
     });
 
     it('displays correct progress percentage', () => {
@@ -439,7 +439,7 @@ describe('VoucherUpload', () => {
     it('disables file input when uploading', () => {
       renderComponent({ isUploading: true });
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       expect(fileInput).toBeDisabled();
     });
 
@@ -447,7 +447,7 @@ describe('VoucherUpload', () => {
       renderComponent({ isUploading: true });
 
       // Check for uploading text
-      expect(screen.getByText('Subiendo voucher...')).toBeInTheDocument();
+      expect(screen.getByText('Subiendo comprobante...')).toBeInTheDocument();
     });
   });
 
@@ -489,7 +489,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ error });
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
       expect(uploadZone).toHaveClass('border-red-500');
     });
   });
@@ -502,7 +502,7 @@ describe('VoucherUpload', () => {
     it('has correct aria-label on file input', () => {
       renderComponent();
 
-      expect(screen.getByLabelText('Subir voucher')).toBeInTheDocument();
+      expect(screen.getByLabelText('Subir comprobante')).toBeInTheDocument();
     });
 
     it('has correct aria-label on preview container', () => {
@@ -510,7 +510,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      expect(screen.getByRole('button', { name: 'Voucher subido, click para cambiar' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Comprobante subido, click para cambiar' })).toBeInTheDocument();
     });
 
     it('has aria-invalid on upload zone when error exists', () => {
@@ -518,7 +518,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ error });
 
-      const uploadZone = screen.getByRole('button', { name: /Área para subir voucher/ });
+      const uploadZone = screen.getByRole('button', { name: /Área para subir comprobante/ });
       expect(uploadZone).toHaveAttribute('aria-invalid', 'true');
     });
 
@@ -546,7 +546,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      const previewContainer = screen.getByRole('button', { name: 'Voucher subido, click para cambiar' });
+      const previewContainer = screen.getByRole('button', { name: 'Comprobante subido, click para cambiar' });
 
       // The container should be focusable
       previewContainer.focus();
@@ -559,7 +559,7 @@ describe('VoucherUpload', () => {
 
       renderComponent({ previewUrl });
 
-      const removeButton = screen.getByLabelText('Eliminar voucher');
+      const removeButton = screen.getByLabelText('Eliminar comprobante');
       await user.click(removeButton);
 
       expect(onRemove).toHaveBeenCalled();
@@ -575,7 +575,7 @@ describe('VoucherUpload', () => {
       renderComponent({ error: '' });
 
       // Should not crash
-      expect(screen.getByText('Subir voucher')).toBeInTheDocument();
+      expect(screen.getByText('Subir comprobante')).toBeInTheDocument();
     });
 
     it('handles zero as uploadProgress', () => {
@@ -600,7 +600,7 @@ describe('VoucherUpload', () => {
 
       renderComponent();
 
-      const fileInput = screen.getByLabelText('Subir voucher') as HTMLInputElement;
+      const fileInput = screen.getByLabelText('Subir comprobante') as HTMLInputElement;
       await user.upload(fileInput, mockFile);
 
       expect(onUpload).toHaveBeenCalled();
@@ -612,7 +612,7 @@ describe('VoucherUpload', () => {
       renderComponent({ previewUrl, isUploading: true, uploadProgress: 50 });
 
       // Should show image preview
-      expect(screen.getByAltText('Voucher de pago')).toBeInTheDocument();
+      expect(screen.getByAltText('Comprobante de pago')).toBeInTheDocument();
       // And progress bar
       expect(screen.getByRole('progressbar')).toBeInTheDocument();
     });

@@ -1,285 +1,168 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import CalendarView from './CalendarView';
-import { formatDateToISO } from '@/lib/dateUtils';
 import type { Reservation, ReservationStatus, PaymentStatus } from '@/types';
 
+// Fixed "today" so the tests do not depend on the day they run:
+// Monday, June 15, 2026 (12:00 in Lima).
+const NOW = new Date('2026-06-15T17:00:00Z');
+const TODAY = '2026-06-15';
+
+const makeReservation = (overrides: Partial<Reservation> = {}): Reservation => ({
+  id: '1',
+  court_id: 1,
+  user_id: 'user-1',
+  date: TODAY,
+  start_hour: 10,
+  status: 'pending_confirmation' as ReservationStatus,
+  payment_status: 'pending' as PaymentStatus,
+  price: 50,
+  customer_name: 'Test User',
+  customer_phone: '999999999',
+  voucher_url: null,
+  block_reason: null,
+  created_by: null,
+  created_at: '2026-06-01T10:00:00Z',
+  updated_at: '2026-06-01T10:00:00Z',
+  ...overrides,
+});
+
+// Day buttons are labelled "Lunes 15 de Jun"; the leading space avoids matching "15" when asking for "5"
+const dayButton = (day: number, month = 'Jun') =>
+  screen.getByRole('button', { name: new RegExp(`\\s${day} de ${month}$`, 'i') });
+
 describe('CalendarView', () => {
-  const mockOnDateSelect = vi.fn();
-
-  const today = new Date();
-  const todayISO = formatDateToISO(today);
-
-  const mockReservations: Reservation[] = [
-    {
-      id: '1',
-      court_id: 1,
-      user_id: 'user-1',
-      date: todayISO,
-      start_hour: 10,
-      status: 'pending_confirmation' as ReservationStatus,
-      payment_status: 'pending' as PaymentStatus,
-      price: 50,
-      customer_name: 'Test User',
-      customer_phone: '999999999',
-      voucher_url: null,
-      block_reason: null,
-      created_by: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    },
-  ];
+  const onDateSelect = vi.fn();
 
   beforeEach(() => {
-    mockOnDateSelect.mockClear();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    onDateSelect.mockClear();
   });
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
   });
 
-  it('renders calendar view with current month header', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
+  const renderCalendar = (props: Partial<React.ComponentProps<typeof CalendarView>> = {}) =>
+    render(<CalendarView selectedDate="2026-06-20" onDateSelect={onDateSelect} {...props} />);
 
-    // Check calendar header contains month and year
-    expect(screen.getByText(/Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre/i)).toBeInTheDocument();
-    expect(screen.getByText(today.getFullYear().toString())).toBeInTheDocument();
+  it('shows the current month and year in the header', () => {
+    renderCalendar();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Junio de 2026');
   });
 
-  it('displays day headers', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
-
-    // Spanish day abbreviations: D, L, M, M, J, V, S
-    expect(screen.getByText('D')).toBeInTheDocument();
-    expect(screen.getByText('L')).toBeInTheDocument();
-    expect(screen.getByText('M')).toBeInTheDocument();
-    expect(screen.getByText('J')).toBeInTheDocument();
-    expect(screen.getByText('V')).toBeInTheDocument();
-    expect(screen.getByText('S')).toBeInTheDocument();
-  });
-
-  it('highlights today\'s date', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
-
-    // Today should have special highlighting (green-100 background)
-    const todayButton = screen.getByLabelText(new RegExp(`.*${today.getDate()}.*`));
-    expect(todayButton).toBeInTheDocument();
-    // Check that today has the highlighted style
-    expect(todayButton).toHaveClass('bg-green-100');
-  });
-
-  it('highlights selected date', () => {
-    const futureDate = formatDateToISO(new Date(today.getFullYear(), today.getMonth(), 15));
-
-    render(
-      <CalendarView
-        selectedDate={futureDate}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
-
-    const selectedButton = screen.getByLabelText(new RegExp('.*15.*'));
-    expect(selectedButton).toHaveClass('bg-green-600');
-    expect(selectedButton).toHaveTextContent('15');
-  });
-
-  it('calls onDateSelect when clicking a date', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
-
-    // Click on a different date (16th of current month)
-    const targetDate = new Date(today.getFullYear(), today.getMonth(), 16);
-    const targetLabel = targetDate.getDate().toString();
-
-    // Find button containing that date
-    const buttons = screen.getAllByRole('button');
-    const dateButton = buttons.find(btn => btn.textContent === targetLabel);
-
-    if (dateButton) {
-      fireEvent.click(dateButton);
-      expect(mockOnDateSelect).toHaveBeenCalledTimes(1);
+  it('displays the Spanish day headers (D L M M J V S)', () => {
+    renderCalendar();
+    for (const letter of ['D', 'L', 'J', 'V', 'S']) {
+      expect(screen.getAllByText(letter)).toHaveLength(1);
     }
+    // Martes and Miércoles share the letter M
+    expect(screen.getAllByText('M')).toHaveLength(2);
   });
 
-  it('navigates to previous month', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
-
-    const prevButton = screen.getByLabelText('Mes anterior');
-    fireEvent.click(prevButton);
-
-    // The month header should now show previous month
-    const previousMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-    expect(screen.getByText(previousMonth.getFullYear().toString())).toBeInTheDocument();
+  it("highlights today's date", () => {
+    renderCalendar();
+    expect(dayButton(15).querySelector('span')).toHaveClass('bg-green-100');
   });
 
-  it('navigates to next month', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
-
-    const nextButton = screen.getByLabelText('Mes siguiente');
-    fireEvent.click(nextButton);
-
-    // The month header should now show next month
-    const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-    expect(screen.getByText(nextMonth.getFullYear().toString())).toBeInTheDocument();
+  it('highlights the selected date', () => {
+    renderCalendar({ selectedDate: '2026-06-20' });
+    const selected = dayButton(20);
+    expect(selected).toHaveAttribute('aria-pressed', 'true');
+    expect(selected.querySelector('span')).toHaveClass('bg-green-600');
+    expect(dayButton(21)).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('navigates to today\'s month when clicking "Hoy"', () => {
-    render(
-      <CalendarView
-        selectedDate={formatDateToISO(new Date(today.getFullYear(), today.getMonth() + 3, 1))}
-        onDateSelect={mockOnDateSelect}
-      />
-    );
-
-    // Click the "Hoy" button
-    const todayButton = screen.getByText('Hoy');
-    fireEvent.click(todayButton);
-
-    // Header should show current month and year
-    expect(screen.getByText(today.getFullYear().toString())).toBeInTheDocument();
+  it('calls onDateSelect with the ISO date when clicking a day', () => {
+    renderCalendar();
+    fireEvent.click(dayButton(16));
+    expect(onDateSelect).toHaveBeenCalledTimes(1);
+    expect(onDateSelect).toHaveBeenCalledWith('2026-06-16');
   });
 
-  it('shows reservation indicator when date has reservations', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-        reservations={mockReservations}
-      />
-    );
+  it('navigates to the previous and next month', () => {
+    renderCalendar();
+    const heading = screen.getByRole('heading', { level: 2 });
 
-    // Find the button for today (which has a reservation)
-    const todayButton = screen.getByLabelText(new RegExp(`.*${today.getDate()}.*`));
-    expect(todayButton).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Mes anterior'));
+    expect(heading).toHaveTextContent('Mayo de 2026');
 
-    // There should be an orange dot indicator
-    const indicator = todayButton.querySelector('.bg-orange-500');
-    expect(indicator).not.toBeNull();
+    fireEvent.click(screen.getByLabelText('Mes siguiente'));
+    fireEvent.click(screen.getByLabelText('Mes siguiente'));
+    expect(heading).toHaveTextContent('Julio de 2026');
   });
 
-  it('does not show reservation indicator for dates without reservations', () => {
-    const noReservationDate = new Date(today.getFullYear(), today.getMonth(), 20);
-    const noReservationDateISO = formatDateToISO(noReservationDate);
-
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-        reservations={mockReservations}
-      />
-    );
-
-    // Find button for 20th (should not have reservation indicator)
-    const buttons = screen.getAllByRole('button');
-    const dateButton = buttons.find(btn => btn.textContent === '20');
-
-    if (dateButton) {
-      const indicator = dateButton.querySelector('.bg-orange-500');
-      expect(indicator).toBeNull();
-    }
+  it('crosses the year boundary', () => {
+    renderCalendar();
+    const next = screen.getByLabelText('Mes siguiente');
+    for (let i = 0; i < 7; i++) fireEvent.click(next);
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Enero de 2027');
   });
 
-  it('filters reservations by court ID when courtId prop is provided', () => {
-    const otherCourtReservation: Reservation = {
-      ...mockReservations[0],
-      id: '2',
-      court_id: 2,
-    };
+  it('returns to the current month when clicking "Hoy"', () => {
+    renderCalendar();
+    const heading = screen.getByRole('heading', { level: 2 });
 
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-        reservations={[otherCourtReservation]}
-        courtId={1}
-      />
-    );
+    fireEvent.click(screen.getByLabelText('Mes siguiente'));
+    fireEvent.click(screen.getByLabelText('Mes siguiente'));
+    expect(heading).toHaveTextContent('Agosto de 2026');
 
-    // Today should NOT have indicator since the reservation is for court 2
-    const todayButton = screen.getByLabelText(new RegExp(`.*${today.getDate()}.*`));
-    const indicator = todayButton.querySelector('.bg-orange-500');
-    expect(indicator).toBeNull();
+    fireEvent.click(screen.getByText('Hoy'));
+    expect(heading).toHaveTextContent('Junio de 2026');
   });
 
-  it('applies custom className', () => {
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-        className="custom-calendar"
-      />
-    );
+  describe('reservation indicators', () => {
+    const indicator = (day: number) => dayButton(day).querySelector('.bg-orange-500');
 
-    const calendar = screen.getByRole('region');
-    expect(calendar).toHaveClass('custom-calendar');
+    it('shows a dot on days that have reservations', () => {
+      renderCalendar({ reservations: [makeReservation()] });
+      expect(indicator(15)).not.toBeNull();
+    });
+
+    it('does not show a dot on days without reservations', () => {
+      renderCalendar({ reservations: [makeReservation()] });
+      expect(indicator(20)).toBeNull();
+    });
+
+    it('only counts reservations of the given court', () => {
+      renderCalendar({ reservations: [makeReservation({ court_id: 2 })], courtId: 1 });
+      expect(indicator(15)).toBeNull();
+
+      cleanup();
+      renderCalendar({ reservations: [makeReservation({ court_id: 2 })], courtId: 2 });
+      expect(indicator(15)).not.toBeNull();
+    });
+
+    it('ignores reservations from other months', () => {
+      renderCalendar({ reservations: [makeReservation({ date: '2026-07-15' })] });
+      expect(indicator(15)).toBeNull();
+    });
+  });
+
+  it('applies a custom className to the root', () => {
+    const { container } = renderCalendar({ className: 'custom-calendar' });
+    expect(container.firstElementChild).toHaveClass('custom-calendar');
   });
 
   it('disables dates before minDate', () => {
-    const minDate = formatDateToISO(new Date(today.getFullYear(), today.getMonth(), 10));
-
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-        minDate={minDate}
-      />
-    );
-
-    // Find button for 5th of month (before minDate)
-    const buttons = screen.getAllByRole('button');
-    const earlyDateButton = buttons.find(btn => btn.textContent === '5');
-
-    if (earlyDateButton) {
-      expect(earlyDateButton).toBeDisabled();
-    }
+    renderCalendar({ minDate: '2026-06-10' });
+    expect(dayButton(5)).toBeDisabled();
+    expect(dayButton(9)).toBeDisabled();
+    expect(dayButton(10)).toBeEnabled();
   });
 
   it('disables dates after maxDate', () => {
-    const maxDate = formatDateToISO(new Date(today.getFullYear(), today.getMonth(), 20));
+    renderCalendar({ maxDate: '2026-06-20' });
+    expect(dayButton(25)).toBeDisabled();
+    expect(dayButton(21)).toBeDisabled();
+    expect(dayButton(20)).toBeEnabled();
+  });
 
-    render(
-      <CalendarView
-        selectedDate={todayISO}
-        onDateSelect={mockOnDateSelect}
-        maxDate={maxDate}
-      />
-    );
-
-    // Find button for 25th of month (after maxDate)
-    const buttons = screen.getAllByRole('button');
-    const lateDateButton = buttons.find(btn => btn.textContent === '25');
-
-    if (lateDateButton) {
-      expect(lateDateButton).toBeDisabled();
-    }
+  it('does not call onDateSelect for a disabled date', () => {
+    renderCalendar({ minDate: '2026-06-10' });
+    fireEvent.click(dayButton(5));
+    expect(onDateSelect).not.toHaveBeenCalled();
   });
 });

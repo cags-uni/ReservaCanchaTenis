@@ -2,6 +2,9 @@ import { useState, FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import useAuth from '@/context/AuthContext';
 import { Button, Card, Alert, Spinner } from '@/components';
+import PhoneField, { PhoneValue } from '@/components/common/PhoneField';
+import { CLUB_NAME } from '@/lib/club';
+import { DEFAULT_COUNTRY_ISO, validateLocalNumber, buildInternationalPhone } from '@/lib/phone';
 
 // ============================================
 // Register Page Component
@@ -14,10 +17,10 @@ export default function RegisterPage() {
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
-    phone: '',
     password: '',
     confirmPassword: '',
   });
+  const [phone, setPhone] = useState<PhoneValue>({ iso: DEFAULT_COUNTRY_ISO, number: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -29,6 +32,13 @@ export default function RegisterPage() {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: value }));
+    clearError();
+    setLocalError(null);
+    setSuccessMessage(null);
+  };
+
+  const handlePhoneChange = (value: PhoneValue) => {
+    setPhone(value);
     clearError();
     setLocalError(null);
     setSuccessMessage(null);
@@ -54,12 +64,10 @@ export default function RegisterPage() {
       return 'Por favor ingresa un correo electrónico válido.';
     }
 
-    if (formData.phone.trim()) {
-      // Validate Peruvian phone format (9 digits starting with 9)
-      const phoneRegex = /^9\d{8}$/;
-      if (!phoneRegex.test(formData.phone.replace(/\s/g, ''))) {
-        return 'El número de teléfono debe tener 9 dígitos y comenzar con 9 (ej: 987654321).';
-      }
+    // The WhatsApp number is optional; validate it only when provided
+    if (phone.number.trim()) {
+      const phoneError = validateLocalNumber(phone.iso, phone.number);
+      if (phoneError) return phoneError;
     }
 
     if (!formData.password.trim()) {
@@ -96,7 +104,7 @@ export default function RegisterPage() {
         formData.email,
         formData.password,
         formData.fullName,
-        formData.phone
+        phone.number.trim() ? buildInternationalPhone(phone.iso, phone.number) : ''
       );
 
       if (signUpError) {
@@ -134,7 +142,7 @@ export default function RegisterPage() {
       {/* Header */}
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         <h1 className="text-center text-3xl font-bold text-green-600">
-          Club Leoncio Prado Tenis
+          {CLUB_NAME}
         </h1>
         <h2 className="mt-2 text-center text-xl text-gray-600">
           Sistema de Reservas
@@ -237,24 +245,14 @@ export default function RegisterPage() {
               >
                 Número de WhatsApp
               </label>
-              <input
+              <PhoneField
                 id="phone"
-                name="phone"
-                type="tel"
-                autoComplete="tel"
-                value={formData.phone}
-                onChange={handleChange}
-                maxLength={9}
-                className="mt-1 block w-full px-4 py-3 border border-gray-300 rounded-lg 
-                         shadow-sm placeholder-gray-400 
-                         focus:outline-none focus:ring-2 focus:ring-green-500 
-                         focus:border-green-500 transition-colors"
-                placeholder="987654321"
+                variant="plain"
+                value={phone}
+                onChange={handlePhoneChange}
                 disabled={isLoading}
+                help="Opcional. Elige tu país e ingresa tu número (ej: 987654321)."
               />
-              <p className="mt-1 text-xs text-gray-500">
-                Opcional. Formato: 9 dígitos (ej: 987654321)
-              </p>
             </div>
 
             {/* Password Field */}

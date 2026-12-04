@@ -1,6 +1,7 @@
 // Tests for whatsappUtils.ts
 
 import {
+  toWhatsAppNumber,
   formatPhoneForWhatsApp,
   isValidPeruvianPhone,
   formatPhoneForDisplay,
@@ -9,6 +10,7 @@ import {
   generateDirectWhatsAppLink,
   generateSupportLink,
   createReservationConfirmationMessage,
+  createReservationContactMessage,
   createCancellationMessage,
   createPaymentReminderMessage,
   createBlockNotificationMessage,
@@ -24,27 +26,49 @@ describe('whatsappUtils', () => {
   // Phone Formatting Tests
   // ============================================
 
-  describe('formatPhoneForWhatsApp', () => {
-    it('removes country code if present', () => {
-      expect(formatPhoneForWhatsApp('51999888777')).toBe('999888777');
-      expect(formatPhoneForWhatsApp('+51999888777')).toBe('999888777');
+  describe('toWhatsAppNumber', () => {
+    it('adds the Peruvian code to a bare 9-digit mobile (legacy data)', () => {
+      expect(toWhatsAppNumber('999888777')).toBe('51999888777');
+      expect(toWhatsAppNumber('999 888 777')).toBe('51999888777');
+    });
+
+    it('keeps numbers that already carry the Peruvian code', () => {
+      expect(toWhatsAppNumber('51999888777')).toBe('51999888777');
+      expect(toWhatsAppNumber('+51999888777')).toBe('51999888777');
+    });
+
+    it('keeps the code of other countries', () => {
+      expect(toWhatsAppNumber('+57 300 123 4567')).toBe('573001234567');
+      expect(toWhatsAppNumber('+591 7123 4567')).toBe('59171234567');
+      expect(toWhatsAppNumber('+1 212 555 0123')).toBe('12125550123');
+    });
+
+    it('does not mistake a foreign number that starts with 51 for a Peruvian one', () => {
+      // +51... is Peru, but "+1 51..." must stay untouched
+      expect(toWhatsAppNumber('+1 512 555 0123')).toBe('15125550123');
     });
 
     it('removes all non-digit characters', () => {
-      expect(formatPhoneForWhatsApp('999-888-777')).toBe('999888777');
-      expect(formatPhoneForWhatsApp('(999) 888-777')).toBe('999888777');
-      expect(formatPhoneForWhatsApp('999 888 777')).toBe('999888777');
+      expect(toWhatsAppNumber('(999) 888-777')).toBe('51999888777');
     });
 
-    it('handles phone without country code', () => {
-      expect(formatPhoneForWhatsApp('999888777')).toBe('999888777');
+    it('returns an empty string for empty input', () => {
+      expect(toWhatsAppNumber('')).toBe('');
+      expect(toWhatsAppNumber('  ')).toBe('');
+    });
+  });
+
+  describe('formatPhoneForWhatsApp', () => {
+    it('returns the wa.me number, country code included', () => {
+      expect(formatPhoneForWhatsApp('999888777')).toBe('51999888777');
+      expect(formatPhoneForWhatsApp('+51999888777')).toBe('51999888777');
+      expect(formatPhoneForWhatsApp('+573001234567')).toBe('573001234567');
     });
 
     it('returns empty string for invalid input', () => {
       expect(formatPhoneForWhatsApp('')).toBe('');
     });
   });
-
   describe('isValidPeruvianPhone', () => {
     it('returns true for valid 9-digit mobile numbers', () => {
       expect(isValidPeruvianPhone('999888777')).toBe(true);
@@ -76,6 +100,11 @@ describe('whatsappUtils', () => {
       expect(formatPhoneForDisplay('+51999888777')).toBe('999 888 777');
     });
 
+    it('formats numbers from other countries with their code', () => {
+      expect(formatPhoneForDisplay('+573001234567')).toBe('+57 3001234567');
+      expect(formatPhoneForDisplay('+59171234567')).toBe('+591 71234567');
+    });
+
     it('returns original if not 9 or 11 digits', () => {
       expect(formatPhoneForDisplay('123')).toBe('123');
     });
@@ -89,6 +118,10 @@ describe('whatsappUtils', () => {
     it('keeps country code if already present', () => {
       expect(addCountryCode('51999888777')).toBe('51999888777');
     });
+
+    it('keeps the code of other countries', () => {
+      expect(addCountryCode('+573001234567')).toBe('573001234567');
+    });
   });
 
   // ============================================
@@ -96,9 +129,9 @@ describe('whatsappUtils', () => {
   // ============================================
 
   describe('generateWhatsAppLink', () => {
-    it('generates correct WhatsApp link with message', () => {
+    it('includes the country code so wa.me can open the chat', () => {
       const link = generateWhatsAppLink('999888777', 'Hola');
-      expect(link).toBe('https://wa.me/999888777?text=Hola');
+      expect(link).toBe('https://wa.me/51999888777?text=Hola');
     });
 
     it('URL encodes the message', () => {
@@ -107,28 +140,35 @@ describe('whatsappUtils', () => {
     });
 
     it('handles special characters in message', () => {
-      const link = generateWhatsAppLink('999888777', '¿Cómo estás?');
+      const link = generateWhatsAppLink('999888777', '\u00bfC\u00f3mo est\u00e1s?');
       expect(link).toContain('%C2%BF');
     });
 
-    it('formats phone before generating link', () => {
-      const link = generateWhatsAppLink('+51999888777', 'Test');
-      expect(link).toBe('https://wa.me/999888777?text=Test');
+    it('accepts the international format used by new reservations', () => {
+      expect(generateWhatsAppLink('+51999888777', 'Test')).toBe(
+        'https://wa.me/51999888777?text=Test'
+      );
+    });
+
+    it('works for numbers from other countries', () => {
+      expect(generateWhatsAppLink('+57 300 123 4567', 'Test')).toBe(
+        'https://wa.me/573001234567?text=Test'
+      );
     });
   });
-
   describe('generateDirectWhatsAppLink', () => {
     it('generates direct link without message', () => {
-      const link = generateDirectWhatsAppLink('999888777');
-      expect(link).toBe('https://wa.me/999888777');
+      expect(generateDirectWhatsAppLink('999888777')).toBe('https://wa.me/51999888777');
     });
 
     it('formats phone correctly', () => {
-      const link = generateDirectWhatsAppLink('51 999 888 777');
-      expect(link).toBe('https://wa.me/999888777');
+      expect(generateDirectWhatsAppLink('51 999 888 777')).toBe('https://wa.me/51999888777');
+    });
+
+    it('keeps the code of other countries', () => {
+      expect(generateDirectWhatsAppLink('+573001234567')).toBe('https://wa.me/573001234567');
     });
   });
-
   describe('generateSupportLink', () => {
     it('generates support link with subject', () => {
       const link = generateSupportLink('999888777', 'Reserva');
@@ -164,8 +204,29 @@ describe('whatsappUtils', () => {
       const message = createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 9, 50);
       expect(message).toContain('9:00 - 10:00 AM');
     });
+
+    it('formats the noon hours correctly', () => {
+      expect(createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 11, 60)).toContain(
+        '11:00 AM - 12:00 PM'
+      );
+      expect(createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 12, 60)).toContain(
+        '12:00 - 1:00 PM'
+      );
+      expect(createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 21, 60)).toContain(
+        '9:00 - 10:00 PM'
+      );
+    });
   });
 
+  describe('createReservationContactMessage', () => {
+    it('greets the customer and describes the reservation', () => {
+      const message = createReservationContactMessage('Juan', 'Cancha 2', '15/01/2024', 18);
+      expect(message).toContain('Hola Juan');
+      expect(message).toContain('Cancha 2');
+      expect(message).toContain('15/01/2024');
+      expect(message).toContain('6:00 - 7:00 PM');
+    });
+  });
   describe('createCancellationMessage', () => {
     it('creates cancellation message with reason', () => {
       const message = createCancellationMessage('Juan', 'Cancha 1', '15/01/2024', 14, 'Motivo de prueba');
@@ -223,9 +284,13 @@ describe('whatsappUtils', () => {
   describe('createVoucherUploadLink', () => {
     it('creates voucher upload link', () => {
       const link = createVoucherUploadLink('999888777', 'Juan', '15/01/2024', 'Cancha 1');
-      expect(link).toContain('Envío de Voucher de Pago');
-      expect(link).toContain('Juan');
-      expect(link).toContain('Cancha 1');
+      expect(link.startsWith('https://wa.me/51999888777?text=')).toBe(true);
+
+      // The message travels URL-encoded
+      const text = decodeURIComponent(link.split('?text=')[1]);
+      expect(text).toContain('Env\u00edo de Comprobante de Pago');
+      expect(text).toContain('Juan');
+      expect(text).toContain('Cancha 1');
     });
   });
 

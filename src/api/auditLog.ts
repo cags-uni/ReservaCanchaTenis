@@ -144,7 +144,7 @@ export async function getCurrentAdminUser(): Promise<{ id: string | null; fullNa
     }
 
     const { data: profile } = await supabase
-      .from('user_profiles')
+      .from('profiles')
       .select('id, full_name')
       .eq('id', user.id)
       .single();
@@ -370,7 +370,7 @@ export const AUDIT_ACTION_LABELS: Partial<Record<AuditAction, string>> = {
   UNBLOCKED: 'Desbloqueado',
   CANCELLED: 'Cancelado',
   REJECTED: 'Rechazado',
-  VOUCHER_UPLOADED: 'Voucher Subido',
+  VOUCHER_UPLOADED: 'Comprobante Subido',
   UPDATED: 'Actualizado',
 };
 

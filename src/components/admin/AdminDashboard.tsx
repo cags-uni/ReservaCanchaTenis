@@ -1,6 +1,12 @@
 import React, { useState, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { useAdminReservations, useCourts, useTodaysReservations } from '@/hooks';
+import {
+  useAdminReservations,
+  useCourts,
+  useTodaysReservations,
+  usePendingPaymentsCount,
+} from '@/hooks';
 import { getTimeSlots, DEFAULT_OPENING_HOUR, DEFAULT_CLOSING_HOUR, formatTimeSlotRange } from '@/lib/dateUtils';
 import { ReservationStatus, PaymentStatus, Court, FareRange } from '@/types';
 import Card from '../common/Card';
@@ -8,6 +14,7 @@ import Button from '../common/Button';
 import { Skeleton } from '@/components';
 import PendingIndicator from '../common/PendingIndicator';
 import DirectReservationModal from './DirectReservationModal';
+import BlockSlotModal from './BlockSlotModal';
 
 interface AdminDashboardProps {
   onNavigateToPending?: () => void;
@@ -51,8 +58,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onNavigateToPayments,
   onNavigateToDirectReservation,
 }) => {
+  const navigate = useNavigate();
   const { stats, courtAvailability, loading: loadingToday, refresh: refreshToday } = useTodaysReservations();
   const { courts, loading: loadingCourts } = useCourts();
+  // Same number as "Pagos" in the menu and "Comprobantes por revisar" in the payments page
+  const paymentsToReview = usePendingPaymentsCount();
   const {
     recentActivity,
     pendingConfirmations: allPendingConfirmations,
@@ -62,6 +72,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const [fareRanges, setFareRanges] = useState<FareRange[]>([]);
   const [isDirectReservationModalOpen, setIsDirectReservationModalOpen] = useState(false);
+  const [isBlockModalOpen, setIsBlockModalOpen] = useState(false);
+
+  // Quick actions: an explicit handler wins, otherwise go to the matching admin section
+  const goToPending = onNavigateToPending ?? (() => navigate('/admin/pending'));
+  const goToCalendar = onNavigateToCalendar ?? (() => navigate('/admin/calendar'));
+  const goToPayments = onNavigateToPayments ?? (() => navigate('/admin/payments'));
+  const openBlockSlot = onNavigateToBlockSlot ?? (() => setIsBlockModalOpen(true));
 
   const loading = loadingToday || loadingCourts || loadingAdmin;
 
@@ -317,12 +334,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }
         />
         <StatCard
-          title="Pagos Pendientes"
-          value={stats.pendingPayments}
-          subtitle="confirmar voucher"
+          title="Pagos por Revisar"
+          value={paymentsToReview}
+          subtitle="comprobantes enviados"
           color="blue"
           showIndicator
-          indicatorCount={stats.pendingPayments}
+          indicatorCount={paymentsToReview}
           icon={
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
@@ -358,7 +375,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
           <QuickActionButton
             label="Solicitudes Pendientes"
-            onClick={onNavigateToPending}
+            onClick={goToPending}
             color="secondary"
             badge={allPendingConfirmations}
             icon={
@@ -369,7 +386,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
           <QuickActionButton
             label="Bloquear Horario"
-            onClick={onNavigateToBlockSlot}
+            onClick={openBlockSlot}
             color="danger"
             icon={
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -379,7 +396,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
           <QuickActionButton
             label="Ver Calendario"
-            onClick={onNavigateToCalendar}
+            onClick={goToCalendar}
             color="primary"
             icon={
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -389,9 +406,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
           <QuickActionButton
             label="Gestionar Pagos"
-            onClick={onNavigateToPayments}
+            onClick={goToPayments}
             color="secondary"
-            badge={stats.pendingPayments}
+            badge={paymentsToReview}
             icon={
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
@@ -442,6 +459,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }}
         courts={courts}
         fareRanges={fareRanges}
+      />
+
+      {/* Block Slot Modal */}
+      <BlockSlotModal
+        isOpen={isBlockModalOpen}
+        onClose={() => setIsBlockModalOpen(false)}
+        onSuccess={() => void refresh()}
+        courts={courts}
       />
     </div>
   );

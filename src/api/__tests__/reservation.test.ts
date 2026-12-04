@@ -1,24 +1,25 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { confirmPayment, rejectPayment, createReservation } from '../reservation';
+import { confirmPayment, rejectPayment, createReservation, cancelReservation } from '../reservation';
 import { PaymentStatus, ReservationStatus, type Reservation } from '@/types';
 
-// Mock Supabase
-const mockSupabase = {
-  from: vi.fn(),
-  auth: {
-    getUser: vi.fn(),
+// Mocks are hoisted so the vi.mock factories below can reference them
+const { mockSupabase, mockCreateAuditLog, mockGetCurrentAdminUser } = vi.hoisted(() => ({
+  mockSupabase: {
+    from: vi.fn(),
+    rpc: vi.fn().mockResolvedValue({ data: true, error: null }),
+    auth: {
+      getUser: vi.fn(),
+    },
+    storage: {
+      from: vi.fn().mockReturnValue({
+        upload: vi.fn().mockResolvedValue({ error: null }),
+        getPublicUrl: vi.fn().mockReturnValue({ data: { publicUrl: 'https://example.com/public-url' } }),
+      }),
+    },
   },
-  storage: {
-    from: vi.fn().mockReturnValue({
-      upload: vi.fn().mockResolvedValue({ error: null }),
-      getPublicUrl: vi.fn().mockReturnValue({ data: { publicUrl: 'https://example.com/public-url' } }),
-    }),
-  },
-};
-
-// Mock auditLog API
-const mockCreateAuditLog = vi.fn();
-const mockGetCurrentAdminUser = vi.fn();
+  mockCreateAuditLog: vi.fn(),
+  mockGetCurrentAdminUser: vi.fn(),
+}));
 
 vi.mock('@/lib/supabase', () => ({
   supabase: mockSupabase,
@@ -49,6 +50,37 @@ const createMockReservation = (overrides: Partial<Reservation> = {}): Reservatio
   ...overrides,
 });
 
+// Builds a stable `reservations` table mock: the same vi.fn instances are returned on
+// every supabase.from('reservations') call, so tests can assert on .update / .insert.
+const mockReservationsTable = (existing: Reservation | null = createMockReservation()) => {
+  const table = {
+    select: vi.fn().mockReturnValue({
+      eq: vi.fn().mockReturnValue({
+        single: vi.fn().mockResolvedValue(
+          existing
+            ? { data: existing, error: null }
+            : { data: null, error: { message: 'PGRST116: The result contains 0 rows' } }
+        ),
+      }),
+    }),
+    update: vi.fn().mockReturnValue({
+      eq: vi.fn().mockResolvedValue({ error: null }),
+    }),
+    insert: vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        single: vi.fn().mockResolvedValue({ data: createMockReservation(), error: null }),
+      }),
+    }),
+  };
+  mockSupabase.from.mockImplementation((name: string) => {
+    if (name === 'reservations') return table;
+    if (name === 'reservation_audit_log') {
+      return { insert: vi.fn().mockResolvedValue({ error: null }) };
+    }
+    return {};
+  });
+  return table;
+};
 describe('Reservation API - Payment Operations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -56,38 +88,7 @@ describe('Reservation API - Payment Operations', () => {
     // Default mock implementations
     mockGetCurrentAdminUser.mockResolvedValue({ id: 'admin-1', fullName: 'Admin User' });
 
-    // Mock supabase.from() for select operations
-    mockSupabase.from.mockImplementation((table: string) => {
-      if (table === 'reservations') {
-        return {
-          select: vi.fn().mockReturnValue({
-            eq: vi.fn().mockReturnValue({
-              single: vi.fn().mockResolvedValue({
-                data: createMockReservation(),
-                error: null,
-              }),
-            }),
-          }),
-          update: vi.fn().mockReturnValue({
-            eq: vi.fn().mockResolvedValue({ error: null }),
-          }),
-          insert: vi.fn().mockReturnValue({
-            select: vi.fn().mockReturnValue({
-              single: vi.fn().mockResolvedValue({
-                data: createMockReservation(),
-                error: null,
-              }),
-            }),
-          }),
-        };
-      }
-      if (table === 'reservation_audit_log') {
-        return {
-          insert: vi.fn().mockResolvedValue({ error: null }),
-        };
-      }
-      return {};
-    });
+    mockReservationsTable();
   });
 
   describe('confirmPayment', () => {
@@ -342,72 +343,60 @@ describe('Reservation API - Payment Operations', () => {
       const result = await rejectPayment('res-1', '');
 
       expect(result.success).toBe(false);
-      expect(result.error).toBe('Reason is required');
+      expect(result.error).toBe('El motivo del rechazo es obligatorio');
     });
 
     it('returns error when reason is only whitespace', async () => {
       const result = await rejectPayment('res-1', '   ');
 
       expect(result.success).toBe(false);
-      expect(result.error).toBe('Reason is required');
+      expect(result.error).toBe('El motivo del rechazo es obligatorio');
     });
 
-    it('preserves existing block_reason when updating', async () => {
-      const reservation = createMockReservation({ block_reason: 'Previous reason' });
-      mockSupabase.from.mockImplementation((table: string) => {
-        if (table === 'reservations') {
-          return {
-            select: vi.fn().mockReturnValue({
-              eq: vi.fn().mockReturnValue({
-                single: vi.fn().mockResolvedValue({
-                  data: reservation,
-                  error: null,
-                }),
-              }),
-            }),
-            update: vi.fn().mockReturnValue({
-              eq: vi.fn().mockResolvedValue({ error: null }),
-            }),
-          };
-        }
-        return {};
-      });
+    it('overwrites an existing block_reason with the new reason', async () => {
+      const table = mockReservationsTable(
+        createMockReservation({ block_reason: 'Previous reason' })
+      );
 
       await rejectPayment('res-1', 'New reason');
 
-      expect(mockSupabase.from('reservations').update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          block_reason: 'New reason',
-        })
+      expect(table.update).toHaveBeenCalledWith(
+        expect.objectContaining({ block_reason: 'New reason' })
       );
     });
 
+    it('trims the reason before saving it', async () => {
+      const table = mockReservationsTable();
+
+      await rejectPayment('res-1', '  Monto incorrecto  ');
+
+      expect(table.update).toHaveBeenCalledWith(
+        expect.objectContaining({ block_reason: 'Monto incorrecto' })
+      );
+    });
+
+    it('does not touch the database when the reason is invalid', async () => {
+      const table = mockReservationsTable();
+
+      await rejectPayment('res-1', '   ');
+
+      expect(table.update).not.toHaveBeenCalled();
+      expect(mockCreateAuditLog).not.toHaveBeenCalled();
+    });
+
     it('handles already rejected reservations', async () => {
-      const rejectedReservation = createMockReservation({
-        status: ReservationStatus.REJECTED,
-        payment_status: PaymentStatus.REJECTED,
-      });
-      mockSupabase.from.mockImplementation((table: string) => {
-        if (table === 'reservations') {
-          return {
-            select: vi.fn().mockReturnValue({
-              eq: vi.fn().mockReturnValue({
-                single: vi.fn().mockResolvedValue({
-                  data: rejectedReservation,
-                  error: null,
-                }),
-              }),
-            }),
-          };
-        }
-        return {};
-      });
+      const table = mockReservationsTable(
+        createMockReservation({
+          status: ReservationStatus.REJECTED,
+          payment_status: PaymentStatus.REJECTED,
+        })
+      );
 
       const result = await rejectPayment('res-1', 'Another reason');
 
       expect(result.success).toBe(true);
-      // Should still update with new reason
-      expect(mockSupabase.from('reservations').update).toHaveBeenCalled();
+      // Should still update with the new reason
+      expect(table.update).toHaveBeenCalled();
     });
   });
 
@@ -427,6 +416,58 @@ describe('Reservation API - Payment Operations', () => {
       expect(result.reservationId).toBeDefined();
     });
 
+    it('checks availability through is_slot_available before inserting', async () => {
+      await createReservation({
+        courtId: 2,
+        date: '2025-01-15',
+        startHour: 11,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+      });
+
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('is_slot_available', {
+        p_court_id: 2,
+        p_date: '2025-01-15',
+        p_start_hour: 11,
+      });
+    });
+
+    it('rejects without inserting when the slot is already taken', async () => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: false, error: null });
+      mockSupabase.from.mockClear();
+
+      const result = await createReservation({
+        courtId: 1,
+        date: '2025-01-15',
+        startHour: 10,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('duplicate_reservation');
+      expect(mockSupabase.from).not.toHaveBeenCalledWith('reservations');
+    });
+
+    it('still tries to insert when the availability check itself fails', async () => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: null, error: { message: 'rpc unavailable' } });
+
+      const result = await createReservation({
+        courtId: 1,
+        date: '2025-01-15',
+        startHour: 10,
+        customerName: 'Test User',
+        customerPhone: '987654321',
+        paymentMethod: 'yape',
+        price: 50.00,
+      });
+
+      expect(result.success).toBe(true);
+    });
     it('uploads voucher when provided', async () => {
       const mockFile = new File(['test'], 'voucher.jpg', { type: 'image/jpeg' });
 
@@ -584,5 +625,90 @@ describe('Payment Status Transitions', () => {
 
     const auditCall = mockCreateAuditLog.mock.calls[0][0];
     expect(auditCall.newValue.reference_number).toBe('YAPE123456');
+  });
+});
+describe('cancelReservation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
+  });
+
+  afterEach(() => {
+    // Restore the default used by the availability check in createReservation tests
+    mockSupabase.rpc.mockResolvedValue({ data: true, error: null });
+  });
+
+  it('cancels through the cancel_own_reservation function', async () => {
+    const result = await cancelReservation('res-1', 'Ya no puedo asistir');
+
+    expect(result.success).toBe(true);
+    expect(result.message).toBe('Reserva cancelada exitosamente');
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('cancel_own_reservation', {
+      p_reservation_id: 'res-1',
+      p_reason: 'Ya no puedo asistir',
+    });
+  });
+
+  it('never updates the table directly (RLS does not let clients do it)', async () => {
+    await cancelReservation('res-1');
+    expect(mockSupabase.from).not.toHaveBeenCalled();
+  });
+
+  it('sends a trimmed reason, or null when there is none', async () => {
+    await cancelReservation('res-1', '  Lluvia  ');
+    expect(mockSupabase.rpc).toHaveBeenLastCalledWith('cancel_own_reservation', {
+      p_reservation_id: 'res-1',
+      p_reason: 'Lluvia',
+    });
+
+    await cancelReservation('res-1', '   ');
+    expect(mockSupabase.rpc).toHaveBeenLastCalledWith('cancel_own_reservation', {
+      p_reservation_id: 'res-1',
+      p_reason: null,
+    });
+
+    await cancelReservation('res-1');
+    expect(mockSupabase.rpc).toHaveBeenLastCalledWith('cancel_own_reservation', {
+      p_reservation_id: 'res-1',
+      p_reason: null,
+    });
+  });
+
+  it.each([
+    ['not_authenticated', /Inicia sesi\u00f3n/],
+    ['reservation_not_found', /No encontramos esa reserva/],
+    ['already_cancelled', /ya estaba cancelada/],
+    ['reservation_started', /ya comenz\u00f3/],
+  ])('explains the "%s" rejection in Spanish', async (code, expected) => {
+    mockSupabase.rpc.mockResolvedValue({ data: null, error: { message: code } });
+
+    const result = await cancelReservation('res-1');
+
+    expect(result.success).toBe(false);
+    expect(result.message).toMatch(expected);
+    expect(result.error).toBe(code);
+  });
+
+  it('reports unexpected database errors without throwing', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: null, error: { message: 'connection reset' } });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await cancelReservation('res-1');
+
+    expect(result.success).toBe(false);
+    expect(result.message).toBeTruthy();
+    expect(result.error).toBe('connection reset');
+    consoleError.mockRestore();
+  });
+
+  it('reports a thrown error as a failed result', async () => {
+    mockSupabase.rpc.mockRejectedValue(new Error('network down'));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await cancelReservation('res-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('network down');
+    consoleError.mockRestore();
   });
 });

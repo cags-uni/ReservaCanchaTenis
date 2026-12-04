@@ -1,6 +1,6 @@
 # Cancha Tenis Reservas - PWA
 
-Sistema web progresivo (PWA) para la gestión de reservas de canchas de tenis del Club Leoncio Prado. Esta aplicación permite a los clientes reservar canchas de manera fácil y eficiente, mientras proporciona un panel administrativo completo para la gestión del negocio.
+Sistema web progresivo (PWA) para la gestión de reservas de canchas de tenis del Club de Tenis Leoncio Prado. Esta aplicación permite a los clientes reservar canchas de manera fácil y eficiente, mientras proporciona un panel administrativo completo para la gestión del negocio.
 
 ![Project Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.2-3178c6)
@@ -133,7 +133,7 @@ VITE_SUPABASE_URL=https://tu-proyecto.supabase.co
 VITE_SUPABASE_ANON_KEY=tu-anon-key-public
 
 # Configuración adicional
-VITE_CLUB_NAME=Club Leoncio Prado Tenis
+VITE_CLUB_NAME=Club de Tenis Leoncio Prado
 VITE_WHATSAPP_NUMBER=51912345678
 ```
 
@@ -415,7 +415,7 @@ CREATE POLICY "Admins can manage all reservations" ON reservations
 |----------|-----------|-------------|
 | `VITE_SUPABASE_URL` | Sí | URL del proyecto Supabase |
 | `VITE_SUPABASE_ANON_KEY` | Sí | Clave pública anónima de Supabase |
-| `VITE_CLUB_NAME` | No | Nombre del club (default: Club Leoncio Prado Tenis) |
+| `VITE_CLUB_NAME` | No | Nombre del club (default: Club de Tenis Leoncio Prado) |
 | `VITE_WHATSAPP_NUMBER` | No | Número de WhatsApp para notificaciones |
 
 ---
