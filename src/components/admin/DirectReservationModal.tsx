@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Modal, { ModalSize } from '../common/Modal';
 import Button from '../common/Button';
 import FieldError from '../common/FieldError';
@@ -73,7 +73,9 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
   // Validation errors state
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
-  const timeSlots = getTimeSlots();
+  // Computed once: a new array on every render would change "fetchSlots" every time, which
+  // re-runs the loading effect, which sets state, which renders again... without end.
+  const timeSlots = useMemo(() => getTimeSlots(), []);
   const today = getTodayInLima();
 
   // Initialize default values
