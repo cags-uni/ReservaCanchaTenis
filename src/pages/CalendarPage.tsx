@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { Alert } from '@/components';
+import MonthCalendar from '@/components/calendar/MonthCalendar';
 import {
   getTimeSlots,
   getTodayInLima,
@@ -42,6 +43,12 @@ const addDays = (value: string, days: number) => {
   return toISODate(d);
 };
 
+/** Whole days from rom to 	o (both YYYY-MM-DD). Rounds to absorb daylight-saving shifts. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((parseISODate(to).getTime() - parseISODate(from).getTime()) / 86_400_000);
+
+type CourtFilter = 'all' | number;
+
 // ============================================
 // Slot styling
 // ============================================
@@ -65,6 +72,12 @@ const CalendarPage: React.FC = () => {
 
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [weekOffset, setSelectedWeekOffset] = useState(0);
+  // Which courts are listed below the dates. All of them by default.
+  const [courtFilter, setCourtFilter] = useState<CourtFilter>('all');
+  // Full-month calendar, opened from the month name
+  const [monthOpen, setMonthOpen] = useState(false);
+  const datePickerRef = useRef<HTMLElement>(null);
+  const monthButtonRef = useRef<HTMLButtonElement>(null);
   const selection = useBookingSelection();
   const selectedDates = useMemo(
     () => new Set(selection.items.map((i) => i.date)),
@@ -141,8 +154,45 @@ const CalendarPage: React.FC = () => {
     [hours, occupied, selectedDate]
   );
 
+  const visibleCourts = useMemo(
+    () => (courtFilter === 'all' ? courts : courts.filter((court) => court.id === courtFilter)),
+    [courts, courtFilter]
+  );
+
+  // Close the month calendar with Escape or by clicking anywhere outside of it
+  useEffect(() => {
+    if (!monthOpen) return;
+
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      if (!datePickerRef.current?.contains(event.target as Node)) setMonthOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMonthOpen(false);
+        monthButtonRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [monthOpen]);
+
   const handleSelectDate = (date: string) => {
     setSelectedDate(date);
+  };
+
+  // Chosen from the month calendar: select it and bring its week into the strip
+  const handlePickFromMonth = (date: string) => {
+    setSelectedDate(date);
+    setSelectedWeekOffset(Math.floor(daysBetween(today, date) / 7));
+    setMonthOpen(false);
+    monthButtonRef.current?.focus();
   };
 
   const handleSlotClick = (courtId: number, hour: number) => {
@@ -179,16 +229,21 @@ const CalendarPage: React.FC = () => {
               {'Elige el d\u00eda y encuentra tu pr\u00f3ximo partido.'}
             </p>
           </div>
-          <div className="mt-4 flex w-max items-center gap-2 rounded-full bg-sp-green px-4 py-2.5 shadow-[0_5px_14px_#1f674d20] sm:mt-0 sm:mb-0.5">
+          <Link
+            to="/my-reservations"
+            className="mt-4 flex w-max items-center gap-2 rounded-full bg-sp-green px-4 py-2.5 font-manrope text-xs font-bold tracking-[-0.2px] text-white shadow-[0_5px_14px_#1f674d20] transition-colors hover:bg-[#18543e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sp-green focus-visible:ring-offset-2 sm:mt-0 sm:mb-0.5"
+          >
             <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sp-lime" />
-            <b className="font-manrope text-xs font-bold tracking-[-0.2px] text-white">Reserva tu cancha</b>
-          </div>
+            Mis reservas
+            <span aria-hidden="true">{"\u2192"}</span>
+          </Link>
         </section>
 
         {/* Date picker */}
         <section
+          ref={datePickerRef}
           aria-labelledby="date-heading"
-          className="mb-[22px] rounded-[17px] border border-[#edf0eb] bg-white px-3 pb-3 pt-[15px] shadow-[0_8px_24px_#22362408] sm:rounded-[20px] sm:px-5 sm:pb-[17px] sm:pt-[19px]"
+          className="relative mb-[22px] rounded-[17px] border border-[#edf0eb] bg-white px-3 pb-3 pt-[15px] shadow-[0_8px_24px_#22362408] sm:rounded-[20px] sm:px-5 sm:pb-[17px] sm:pt-[19px]"
         >
           <div className="mb-[13px] flex items-center justify-between px-[3px] sm:mb-4">
             <h2
@@ -207,7 +262,28 @@ const CalendarPage: React.FC = () => {
               >
                 {'\u2039'}
               </button>
-              <span>{monthLabel}</span>
+              <button
+                ref={monthButtonRef}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={monthOpen}
+                aria-controls="month-calendar"
+                aria-label={`Abrir calendario del mes, ${monthLabel}`}
+                onClick={() => setMonthOpen((open) => !open)}
+                className="flex items-center gap-1 rounded-full px-2 py-1 font-semibold text-sp-ink hover:bg-[#f0f3ee] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sp-green"
+              >
+                {monthLabel}
+                <svg
+                  className={`h-3 w-3 transition-transform ${monthOpen ? "rotate-180" : ""}`}
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  aria-hidden="true"
+                >
+                  <path d="M2.5 4.5 6 8l3.5-3.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
               <button
                 type="button"
                 aria-label="Semana siguiente"
@@ -219,6 +295,23 @@ const CalendarPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {monthOpen && (
+            <div
+              id="month-calendar"
+              role="dialog"
+              aria-label="Calendario del mes"
+              className="absolute inset-x-2 top-[52px] z-30 rounded-[16px] border border-[#e3e9e1] bg-white p-3.5 shadow-[0_16px_40px_#22362426] sm:inset-x-auto sm:right-5 sm:top-[58px] sm:w-[330px]"
+            >
+              <MonthCalendar
+                selected={selectedDate}
+                min={today}
+                max={rangeEnd}
+                marked={selectedDates}
+                onSelect={handlePickFromMonth}
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-7 gap-[5px] sm:gap-[9px]">
             {weekDays.map((day) => {
@@ -265,9 +358,35 @@ const CalendarPage: React.FC = () => {
           </div>
         )}
 
+        {/* Court filter: lets phones show a single court instead of scrolling past both */}
+        <div
+          role="group"
+          aria-label="Ver canchas"
+          className="mb-4 flex gap-2 overflow-x-auto pb-0.5"
+        >
+          {(['all', ...COURT_IDS] as CourtFilter[]).map((option) => {
+            const active = courtFilter === option;
+            return (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setCourtFilter(option)}
+                className={`whitespace-nowrap rounded-full border px-4 py-2 font-manrope text-xs font-bold transition-colors ${
+                  active
+                    ? 'border-sp-green bg-sp-green text-white'
+                    : 'border-[#dce4dc] bg-white text-[#526258] hover:border-[#9eb4a2]'
+                }`}
+              >
+                {option === 'all' ? 'Todas las canchas' : `Cancha ${option}`}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Courts */}
         <section className="flex flex-col gap-4" aria-label="Canchas">
-          {courts.map((court) => (
+          {visibleCourts.map((court) => (
             <article
               key={court.id}
               className="overflow-hidden rounded-[17px] border border-[#edf0eb] bg-white shadow-[0_8px_24px_#22362408] sm:rounded-[20px]"
