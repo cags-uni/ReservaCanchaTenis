@@ -40,8 +40,11 @@ function extractErrorCode(error: any): string | null {
 
   // Error message containing code
   const message = error.message || String(error);
+  // Only something that looks like a real code counts: a 5-character SQLSTATE ("23505") or
+  // a PostgREST code ("PGRST301"). Otherwise "TypeError: Load failed" (a dropped connection)
+  // would be read as the code "Load" and reported as a database error.
   const codeMatch = message.match(/(?:error|code)[:\s]+(\w+)/i);
-  if (codeMatch) {
+  if (codeMatch && /^(?:[0-9A-Z]{5}|PGRST\d+)$/.test(codeMatch[1])) {
     return codeMatch[1];
   }
 
@@ -142,7 +145,12 @@ export function handleDatabaseError(error: any): HandledError {
   }
 
   // Network errors
-  if (errorMessage.includes('fetch') || errorMessage.includes('network') || errorMessage.includes('Failed to fetch')) {
+  if (
+    errorMessage.includes('fetch') ||
+    errorMessage.includes('network') ||
+    errorMessage.includes('Failed to fetch') ||
+    errorMessage.toLowerCase().includes('load failed') // Safari
+  ) {
     return {
       userMessage: 'Error de conexión. Por favor verifica tu conexión a internet e intenta de nuevo.',
       logMessage: `Network error: ${errorMessage}`,
