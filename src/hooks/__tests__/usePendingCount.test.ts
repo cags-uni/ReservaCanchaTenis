@@ -67,6 +67,17 @@ describe('pending counters of the admin menu', () => {
     expect(result.current).toBe(0);
   });
 
+  it('opens a separate channel for each use, because the menu and the dashboard share the same counter', () => {
+    renderHook(() => usePendingPaymentsCount());
+    renderHook(() => usePendingPaymentsCount());
+    renderHook(() => usePendingCount());
+
+    const names = mocks.channel.mock.calls.map(([name]) => name as string);
+    expect(names).toHaveLength(3);
+    // Supabase refuses a second `.on()` on a channel that is already subscribed
+    expect(new Set(names).size).toBe(3);
+  });
+
   it('stops listening when it unmounts', () => {
     const { unmount } = renderHook(() => usePendingCount());
     unmount();

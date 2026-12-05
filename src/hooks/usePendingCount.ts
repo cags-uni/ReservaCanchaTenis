@@ -1,5 +1,10 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
+
+// Supabase hands out the same channel to every caller that asks for the same name, and
+// refuses new listeners once it is subscribed. The same counter is used in several
+// places at once (menu and dashboard), so each caller gets a channel of its own.
+let nextInstance = 0;
 
 /**
  * Counts reservations matching the given equality filters, kept up to date
@@ -7,6 +12,8 @@ import { supabase } from '@/lib/supabase';
  */
 function useReservationCount(channelName: string, filters: Array<[string, string]>): number {
   const [count, setCount] = useState(0);
+  const instance = useRef<number | null>(null);
+  if (instance.current === null) instance.current = ++nextInstance;
 
   // A stable key so the effect does not restart on every render
   const filterKey = JSON.stringify(filters);
@@ -33,7 +40,7 @@ function useReservationCount(channelName: string, filters: Array<[string, string
     void fetchCount();
 
     const channel = supabase
-      .channel(channelName)
+      .channel(`${channelName}-${instance.current}`)
       // Any change in reservations (new request, confirmation, comprobante...) can move the count
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reservations' }, () => {
         void fetchCount();
