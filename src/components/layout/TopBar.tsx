@@ -6,7 +6,7 @@ import { generateWhatsAppLink, isValidWhatsAppNumber } from '@/lib/whatsappUtils
 import { CLUB_NAME } from '@/lib/club';
 import { getInitials } from '@/lib/initials';
 import Avatar from '@/components/common/Avatar';
-import TennisLogo from '@/components/common/TennisLogo';
+import ClubLogo from '@/components/common/ClubLogo';
 import AvatarModal from '@/components/common/AvatarModal';
 
 export { getInitials };
@@ -85,9 +85,7 @@ const TopBar: React.FC = () => {
             aria-label={`${CLUB_NAME}, ir al inicio`}
             className="flex min-w-0 items-center gap-2.5 font-manrope text-sm font-extrabold tracking-[-0.4px] sm:gap-[11px] sm:text-xl sm:tracking-[-0.7px]"
           >
-            <span className="grid h-[34px] w-[34px] flex-none place-items-center rounded-xl bg-sp-green text-white sm:h-[38px] sm:w-[38px] sm:rounded-[13px]">
-              <TennisLogo className="w-[22px]" />
-            </span>
+            <ClubLogo className="h-[38px] w-[38px] sm:h-[46px] sm:w-[46px]" />
             <span className="truncate">{CLUB_NAME}</span>
           </Link>
 
@@ -174,7 +172,7 @@ const TopBar: React.FC = () => {
               <Link
                 to="/login"
                 state={{ from: pathname }}
-                className="rounded-full border border-[#dce4dc] bg-white px-3.5 py-[7px] font-manrope text-xs font-bold text-sp-green hover:border-[#9eb4a2]"
+                className="flex-none whitespace-nowrap rounded-full border border-[#dce4dc] bg-white px-3.5 py-[7px] font-manrope text-xs font-bold text-sp-green hover:border-[#9eb4a2]"
               >
                 {'Iniciar sesi\u00f3n'}
               </Link>

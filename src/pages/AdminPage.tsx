@@ -12,7 +12,7 @@ import {
 import { usePendingCount, usePendingPaymentsCount } from '@/hooks';
 import { CLUB_NAME } from '@/lib/club';
 import Avatar from '@/components/common/Avatar';
-import TennisLogo from '@/components/common/TennisLogo';
+import ClubLogo from '@/components/common/ClubLogo';
 import useAuth from '@/context/AuthContext';
 
 // Navigation item type
@@ -193,9 +193,7 @@ const AdminPage: React.FC = () => {
         {/* Sidebar header */}
         <div className="flex items-center justify-between p-4 border-b border-green-700">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-green-600 rounded-lg flex items-center justify-center">
-              <TennisLogo className="w-6 h-6" />
-            </div>
+            <ClubLogo className="h-11 w-11" />
             <div>
               <h1 className="font-bold text-lg leading-tight">Admin Panel</h1>
               <p className="text-green-300 text-xs">{CLUB_NAME}</p>

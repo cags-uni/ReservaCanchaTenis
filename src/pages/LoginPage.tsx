@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import useAuth from '@/context/AuthContext';
 import { Button, Card, Alert, Spinner } from '@/components';
 import { CLUB_NAME } from '@/lib/club';
+import ClubLogo from '@/components/common/ClubLogo';
 
 // ============================================
 // Login Page Component
@@ -101,6 +102,9 @@ export default function LoginPage() {
     <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       {/* Header */}
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="mb-3 flex justify-center">
+          <ClubLogo className="h-24 w-24" />
+        </div>
         <h1 className="text-center text-3xl font-bold text-green-600">
           {CLUB_NAME}
         </h1>
