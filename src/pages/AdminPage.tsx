@@ -13,6 +13,7 @@ import { usePendingCount, usePendingPaymentsCount } from '@/hooks';
 import { CLUB_NAME } from '@/lib/club';
 import Avatar from '@/components/common/Avatar';
 import ClubLogo from '@/components/common/ClubLogo';
+import ChangePasswordModal from '@/components/common/ChangePasswordModal';
 import useAuth from '@/context/AuthContext';
 
 // Navigation item type
@@ -71,6 +72,11 @@ const Icons = {
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
     </svg>
   ),
+  key: (
+    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+    </svg>
+  ),
   user: (
     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
@@ -88,6 +94,7 @@ const AdminPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
   // Real-time pending count from Supabase
   // Requests waiting for confirmation, and comprobantes waiting for review (in Pagos)
@@ -321,6 +328,20 @@ const AdminPage: React.FC = () => {
                 </span>
               </div>
 
+              {/* Change password */}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setPasswordOpen(true)}
+                aria-label="Cambiar contraseña"
+                className="text-gray-600 hover:text-green-700 hover:bg-green-50"
+              >
+                <span className="flex items-center gap-2">
+                  {Icons.key}
+                  <span className="hidden md:inline">Cambiar contraseña</span>
+                </span>
+              </Button>
+
               {/* Logout button */}
               <Button
                 variant="ghost"
@@ -351,6 +372,8 @@ const AdminPage: React.FC = () => {
           </div>
         </footer>
       </div>
+
+      <ChangePasswordModal isOpen={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </div>
   );
 };

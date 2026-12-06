@@ -8,6 +8,7 @@ import { getInitials } from '@/lib/initials';
 import Avatar from '@/components/common/Avatar';
 import ClubLogo from '@/components/common/ClubLogo';
 import AvatarModal from '@/components/common/AvatarModal';
+import ChangePasswordModal from '@/components/common/ChangePasswordModal';
 
 export { getInitials };
 
@@ -31,6 +32,7 @@ const TopBar: React.FC = () => {
 
   const [open, setOpen] = useState(false);
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -146,6 +148,16 @@ const TopBar: React.FC = () => {
                       >
                         {user?.avatar_url ? 'Cambiar foto' : 'Agregar foto'}
                       </button>
+                      <button
+                        type="button"
+                        className={MENU_ITEM}
+                        onClick={() => {
+                          setOpen(false);
+                          setPasswordOpen(true);
+                        }}
+                      >
+                        Cambiar contraseña
+                      </button>
                       {isAdmin && (
                         <Link to="/admin" className={MENU_ITEM}>
                           {'Panel de administraci\u00f3n'}
@@ -181,6 +193,7 @@ const TopBar: React.FC = () => {
         </div>
       </div>
       <AvatarModal isOpen={photoOpen} onClose={() => setPhotoOpen(false)} />
+      <ChangePasswordModal isOpen={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </header>
   );
 };

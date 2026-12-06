@@ -17,6 +17,8 @@ interface AuthContextType {
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signUp: (email: string, password: string, fullName: string, phone?: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
+  /** Changes the password of the signed-in user, after checking the current one */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ error: Error | null }>;
   
   // Role helpers
   isAuthenticated: boolean;
@@ -183,6 +185,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Change password. The current password is checked first, so an unattended open
+  // session is not enough to take over the account.
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ error: Error | null }> => {
+    const email = session?.user?.email;
+    if (!email) {
+      return { error: new Error('Inicia sesión para cambiar tu contraseña.') };
+    }
+
+    try {
+      const { error: verifyError } = await supabase.auth.signInWithPassword({
+        email,
+        password: currentPassword,
+      });
+      if (verifyError) {
+        const message = verifyError.message.includes('Invalid login credentials')
+          ? 'La contraseña actual no es correcta.'
+          : getAuthErrorMessage(verifyError.message);
+        return { error: new Error(message) };
+      }
+
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateError) {
+        return { error: new Error(getAuthErrorMessage(updateError.message)) };
+      }
+
+      return { error: null };
+    } catch {
+      return { error: new Error('Error de conexión. Verifica tu conexión a internet.') };
+    }
+  };
+
   // Sign out method
   const signOut = async () => {
     try {
@@ -238,6 +274,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signIn,
     signUp,
     signOut,
+    changePassword,
     isAuthenticated,
     isAdmin,
     hasRole,
@@ -286,6 +323,12 @@ function getAuthErrorMessage(errorMessage: string): string {
   }
   if (errorMessage.includes('Password should be at least')) {
     return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  if (errorMessage.includes('should be different from the old password')) {
+    return 'La nueva contraseña debe ser distinta a la actual.';
+  }
+  if (errorMessage.includes('weak') || errorMessage.includes('easy to guess')) {
+    return 'Esa contraseña es demasiado común. Elige una más segura.';
   }
   if (errorMessage.includes('Invalid email')) {
     return 'Por favor ingresa un correo electrónico válido.';
