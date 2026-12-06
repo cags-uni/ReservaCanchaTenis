@@ -39,7 +39,6 @@ export { default as TimeSlot } from './calendar/TimeSlot';
 export { default as BlockedSlot } from './calendar/BlockedSlot';
 
 // Reservation components
-export { default as ReservationForm } from './reservation/ReservationForm';
 export { default as ReservationSummary } from './reservation/ReservationSummary';
 export { default as PaymentSection } from './reservation/PaymentSection';
 export { default as VoucherUpload } from './reservation/VoucherUpload';

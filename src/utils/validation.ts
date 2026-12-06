@@ -180,38 +180,6 @@ export function validateForm(
 // ============================================
 
 /**
- * Validates customer reservation form fields
- */
-export function validateReservationForm(fields: {
-  customerName: string;
-  customerPhone: string;
-  customerEmail?: string;
-  date: string;
-  startHour: number;
-}): ValidationResult {
-  return validateForm(fields, {
-    customerName: [
-      (value) => validators.required(value, 'El nombre'),
-      (value) => validators.minLength(value, 'El nombre', 3),
-    ],
-    customerPhone: [
-      (value) => validators.required(value, 'El teléfono'),
-      (value) => validators.phone(value, 'El teléfono'),
-    ],
-    customerEmail: fields.customerEmail ? [
-      (value) => validators.email(value || '', 'El email'),
-    ] : [],
-    date: [
-      (value) => validators.required(value, 'La fecha'),
-    ],
-    startHour: [
-      (value) => validators.required(value, 'El horario'),
-      (value) => (typeof value !== 'number' || value <= 0) ? { field: 'startHour', message: 'Selecciona un horario válido' } : null,
-    ],
-  });
-}
-
-/**
  * Validates cancellation reason field
  */
 export function validateCancellationReason(reason: string): ValidationResult {

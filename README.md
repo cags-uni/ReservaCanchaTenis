@@ -207,7 +207,6 @@ reserva-canchas-tenis-pwa/
 │   │   │   └── Spinner.tsx
 │   │   ├── reservation/    # Componentes de reservas
 │   │   │   ├── PaymentSection.tsx
-│   │   │   ├── ReservationForm.tsx
 │   │   │   └── ReservationSummary.tsx
 │   │   └── settings/       # Componentes de configuración
 │   │       ├── ContactConfig.tsx

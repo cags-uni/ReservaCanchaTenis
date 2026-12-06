@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   validators,
   validateForm,
-  validateReservationForm,
   validateCancellationReason,
   validateCustomerInfo,
   validateContactConfig,
@@ -316,70 +315,6 @@ describe('Validation Utilities', () => {
       );
       expect(result.isValid).toBe(false);
       expect(result.errors).toHaveLength(2);
-    });
-  });
-
-  // ============================================
-  // validateReservationForm
-  // ============================================
-  describe('validateReservationForm', () => {
-    it('should return valid for complete valid form', () => {
-      const result = validateReservationForm({
-        customerName: 'Juan Pérez',
-        customerPhone: '987654321',
-        customerEmail: 'juan@example.com',
-        date: '2025-01-01',
-        startHour: 10,
-      });
-      expect(result.isValid).toBe(true);
-      expect(result.errors).toHaveLength(0);
-    });
-
-    it('should return error for empty name', () => {
-      const result = validateReservationForm({
-        customerName: '',
-        customerPhone: '987654321',
-        customerEmail: 'juan@example.com',
-        date: '2025-01-01',
-        startHour: 10,
-      });
-      expect(result.isValid).toBe(false);
-      expect(result.errors.some(e => e.field.includes('nombre'))).toBe(true);
-    });
-
-    it('should return error for invalid phone', () => {
-      const result = validateReservationForm({
-        customerName: 'Juan',
-        customerPhone: '123',
-        customerEmail: 'juan@example.com',
-        date: '2025-01-01',
-        startHour: 10,
-      });
-      expect(result.isValid).toBe(false);
-      expect(result.errors.some(e => e.field.includes('teléfono'))).toBe(true);
-    });
-
-    it('should return error for invalid email', () => {
-      const result = validateReservationForm({
-        customerName: 'Juan',
-        customerPhone: '987654321',
-        customerEmail: 'invalid',
-        date: '2025-01-01',
-        startHour: 10,
-      });
-      expect(result.isValid).toBe(false);
-      expect(result.errors.some(e => e.field.includes('email'))).toBe(true);
-    });
-
-    it('should not require email when not provided', () => {
-      const result = validateReservationForm({
-        customerName: 'Juan',
-        customerPhone: '987654321',
-        customerEmail: undefined,
-        date: '2025-01-01',
-        startHour: 10,
-      });
-      expect(result.isValid).toBe(true);
     });
   });
 

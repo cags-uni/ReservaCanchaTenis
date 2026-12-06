@@ -140,15 +140,6 @@ export type SettingsKey =
 // Form Types
 // ============================================
 
-export interface ReservationFormData {
-  customer_name: string;
-  customer_phone: string;
-  court_id: number;
-  date: string;
-  start_hour: number;
-  price: number;
-}
-
 export interface BlockSlotFormData {
   court_id: number;
   date: string;
