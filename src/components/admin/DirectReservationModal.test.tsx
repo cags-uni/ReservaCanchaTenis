@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, act, fireEvent, within } from '@testing-library/react';
 import DirectReservationModal from './DirectReservationModal';
 import type { Court, FareRange } from '@/types';
 
@@ -50,6 +50,24 @@ describe('DirectReservationModal', () => {
       />
     );
 
+  it('does not ask for the customer email', async () => {
+    renderModal();
+    const dialog = await screen.findByRole('dialog');
+
+    // The customer data comes after choosing an hour
+    const hour = await waitFor(() => {
+      const found = within(dialog).getAllByRole('button').find((b) => /S\/\s*30/.test(b.textContent ?? ''));
+      expect(found).toBeDefined();
+      return found as HTMLElement;
+    });
+    fireEvent.click(hour);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar' }));
+
+    await waitFor(() => expect(dialog.querySelector('#customerName')).not.toBeNull());
+    expect(dialog.querySelector('#customerPhone')).not.toBeNull(); // name and WhatsApp are still asked
+    expect(dialog.querySelector('input[type="email"]')).toBeNull();
+    expect(dialog.textContent).not.toMatch(/correo|e-?mail/i);
+  });
   it('opens with the booking dialog', async () => {
     renderModal();
     expect(await screen.findByRole('dialog')).toBeInTheDocument();

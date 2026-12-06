@@ -82,6 +82,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const loading = loadingToday || loadingCourts || loadingAdmin;
 
+  // Only the first load replaces the screen with the skeleton. The data refreshes itself
+  // (realtime and every 30 s); swapping the whole dashboard for the skeleton each time
+  // destroyed the open dialogs and wiped what the administrator had typed in them.
+  const [hasLoaded, setHasLoaded] = useState(false);
+  React.useEffect(() => {
+    if (!loading) setHasLoaded(true);
+  }, [loading]);
+
   // Fetch fare ranges
   React.useEffect(() => {
     const fetchFareRanges = async () => {
@@ -276,7 +284,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     </div>
   );
 
-  if (loading) {
+  if (loading && !hasLoaded) {
     return (
       <div className="space-y-6">
         <div>

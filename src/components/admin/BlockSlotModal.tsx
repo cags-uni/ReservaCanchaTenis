@@ -4,7 +4,7 @@ import Button from '../common/Button';
 import { Court } from '@/types';
 import { supabase } from '@/lib/supabase';
 import { blockSlot } from '@/api/reservation';
-import { getTodayInLima } from '@/lib/dateUtils';
+import { getTodayInLima, formatDateToDD_MM_AAAA } from '@/lib/dateUtils';
 
 // ============================================
 // Types
@@ -62,6 +62,7 @@ function formatHour(hour: number): string {
 }
 
 function formatDate(dateStr: string): string {
+  if (!dateStr) return '-';
   const date = new Date(dateStr + 'T00:00:00');
   return date.toLocaleDateString('es-PE', {
     weekday: 'long',
@@ -155,15 +156,26 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
   const validateForm = useCallback((): string | null => {
     if (!date) return 'La fecha es obligatoria';
     if (!reason.trim()) return 'El motivo del bloqueo es obligatorio';
+    if (date < getMinDate()) return 'La fecha de inicio no puede ser anterior a hoy';
     if (startHour >= endHour) return 'La hora de inicio debe ser menor a la hora de fin';
-    if (blockType !== 'single' && !endDate) {
-      return 'La fecha final es obligatoria para bloqueos repetidos';
-    }
-    if (endDate && endDate < date) {
-      return 'La fecha final no puede ser anterior a la fecha de inicio';
+    // The end date only exists for repeated blocks; a leftover value must not be validated
+    if (blockType !== 'single') {
+      if (!endDate) return 'La fecha final es obligatoria para bloqueos repetidos';
+      if (endDate < date) return 'La fecha final no puede ser anterior a la fecha de inicio';
     }
     return null;
   }, [date, endDate, startHour, endHour, blockType, reason]);
+
+  // Starting later than the end hour moves the end hour along instead of leaving an invalid range
+  const handleStartHourChange = (value: number) => {
+    setStartHour(value);
+    if (endHour <= value) setEndHour(value + 1);
+  };
+
+  // What will be blocked, shown before confirming
+  const summaryDates = date ? expandBlockDates(blockType, date, endDate) : [];
+  const courtCount = courtId === COURT_ALL_VALUE ? courts.length : 1;
+  const slotCount = summaryDates.length * courtCount * Math.max(0, endHour - startHour);
 
   // Handle form submission
   const handleSubmit = async (e?: React.FormEvent) => {
@@ -287,6 +299,7 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
       onClose={onClose}
       title="Bloquear horario"
       size="lg"
+      closeOnBackdropClick={false}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={isLoading}>
@@ -374,7 +387,7 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
               id="startHour"
               className="input"
               value={startHour}
-              onChange={(e) => setStartHour(parseInt(e.target.value, 10))}
+              onChange={(e) => handleStartHourChange(parseInt(e.target.value, 10))}
               disabled={isLoading}
             >
               {HOURS.map((hour) => (
@@ -464,7 +477,7 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
             className="input min-h-[60px]"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Información adicional para los usuarios..."
+            placeholder="Solo las ve el equipo: quedan en el registro de auditoría"
             disabled={isLoading}
           />
         </div>
@@ -474,9 +487,18 @@ const BlockSlotModal: React.FC<BlockSlotModalProps> = ({
           <h4 className="font-medium text-gray-900 mb-2">Resumen del bloqueo</h4>
           <ul className="space-y-1 text-gray-600">
             <li><strong>Cancha:</strong> {getSelectedCourtName()}</li>
-            <li><strong>Fecha:</strong> {formatDate(date)}</li>
+            <li>
+              <strong>Fecha:</strong>{' '}
+              {blockType === 'single' || !endDate
+                ? formatDate(date)
+                : `${formatDateToDD_MM_AAAA(date)} al ${formatDateToDD_MM_AAAA(endDate)}`}
+            </li>
             <li><strong>Horario:</strong> {formatHour(startHour)} - {formatHour(endHour)}</li>
             <li><strong>Tipo:</strong> {BLOCK_TYPE_OPTIONS.find(o => o.value === blockType)?.label}</li>
+            <li className={slotCount > MAX_SLOTS ? 'text-red-700' : undefined}>
+              <strong>Horarios a bloquear:</strong> {slotCount}
+              {slotCount > MAX_SLOTS && ` (máximo ${MAX_SLOTS} por bloqueo)`}
+            </li>
           </ul>
         </div>
 

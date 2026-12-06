@@ -21,7 +21,6 @@ export interface DirectReservationData {
   startHour: number;
   customerName: string;
   customerPhone: string;
-  customerEmail?: string;
   price: number;
   paymentMethod: 'cash' | 'direct'; // 'cash' = pago en efectivo, 'direct' = reserva directa
   notes?: string;
@@ -57,7 +56,6 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [phoneIso, setPhoneIso] = useState(DEFAULT_COUNTRY_ISO);
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [customerEmail, setCustomerEmail] = useState('');
   const [price, setPrice] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'direct'>('cash');
   const [notes, setNotes] = useState('');
@@ -87,7 +85,6 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
       setCustomerName('');
       setPhoneIso(DEFAULT_COUNTRY_ISO);
       setPhoneNumber('');
-      setCustomerEmail('');
       setPaymentMethod('cash');
       setNotes('');
       setError(null);
@@ -187,7 +184,6 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
   const validateFormData = (): boolean => {
     const errors = validateCustomerInfoIntl({
       customerName,
-      customerEmail,
       phoneIso,
       phoneNumber,
     });
@@ -238,7 +234,6 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
         startHour: startHour!,
         customerName: customerName.trim(),
         customerPhone: buildInternationalPhone(phoneIso, phoneNumber),
-        customerEmail: customerEmail.trim() || undefined,
         price,
         paymentMethod,
         notes: notes.trim() || undefined,
@@ -399,21 +394,6 @@ const DirectReservationModal: React.FC<DirectReservationModalProps> = ({
             setValidationErrors((prev) => ({ ...prev, customerPhone: '' }));
           }}
           error={validationErrors.customerPhone}
-          disabled={isLoading}
-        />
-      </div>
-      {/* Customer Email (Optional) */}
-      <div>
-        <label htmlFor="customerEmail" className="label">
-          Correo electrónico <span className="text-gray-400">(opcional)</span>
-        </label>
-        <input
-          type="email"
-          id="customerEmail"
-          className="input"
-          value={customerEmail}
-          onChange={(e) => setCustomerEmail(e.target.value)}
-          placeholder="correo@ejemplo.com"
           disabled={isLoading}
         />
       </div>

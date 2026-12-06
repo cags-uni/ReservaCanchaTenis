@@ -683,7 +683,6 @@ export async function createDirectReservation(
     startHour: number;
     customerName: string;
     customerPhone: string;
-    customerEmail?: string;
     price: number;
     paymentMethod: 'cash' | 'direct';
     notes?: string;
@@ -706,7 +705,6 @@ export async function createDirectReservation(
         price: data.price,
         customer_name: data.customerName,
         customer_phone: data.customerPhone,
-        customer_email: data.customerEmail || null,
         voucher_url: null,
         block_reason: null,
         user_id: null,
@@ -786,7 +784,6 @@ export async function blockSlot(
           price: 0,
           customer_name: 'BLOQUEADO',
           customer_phone: '',
-          customer_email: null,
           voucher_url: null,
           block_reason: data.reason,
           user_id: null,
@@ -814,6 +811,8 @@ export async function blockSlot(
           start_hour: data.startHour,
           end_hour: data.endHour,
           reason: data.reason,
+          // Extra notes typed by the administrator (only when there are some)
+          ...(data.notes?.trim() ? { notes: data.notes.trim() } : {}),
           admin_created: true,
         },
         reason: data.reason,

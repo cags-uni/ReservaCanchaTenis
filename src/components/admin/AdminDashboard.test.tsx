@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import AdminDashboard from './AdminDashboard';
 
 const mocks = vi.hoisted(() => ({
+  loading: false,
   paymentsToReview: 5,
   navigate: vi.fn(),
   refresh: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock('@/hooks', async (importOriginal) => ({
   useTodaysReservations: () => ({
     stats: { totalReservations: 4, pendingPayments: 2, blockedSlots: 1, availableSlots: 20 },
     courtAvailability: [],
-    loading: false,
+    loading: mocks.loading,
     refresh: mocks.refresh,
   }),
   useCourts: () => ({
@@ -42,7 +43,7 @@ vi.mock('@/hooks', async (importOriginal) => ({
   useAdminReservations: () => ({
     recentActivity: [],
     pendingConfirmations: 3,
-    loading: false,
+    loading: mocks.loading,
     refresh: mocks.refresh,
   }),
 }));
@@ -94,6 +95,7 @@ describe('AdminDashboard quick actions', () => {
   beforeEach(() => {
     mocks.navigate.mockReset();
     mocks.paymentsToReview = 5;
+    mocks.loading = false;
   });
   afterEach(cleanup);
 
@@ -126,6 +128,50 @@ describe('AdminDashboard quick actions', () => {
   it('opens the new reservation modal', () => {
     renderDashboard();
     fireEvent.click(action(/Nueva Reserva/));
+    expect(screen.getByText('Modal de reserva')).toBeInTheDocument();
+  });
+});
+
+describe('AdminDashboard data refresh', () => {
+  beforeEach(() => {
+    mocks.loading = false;
+    mocks.paymentsToReview = 5;
+  });
+  afterEach(cleanup);
+
+  it('shows the skeleton only while the data loads for the first time', () => {
+    mocks.loading = true;
+    renderDashboard();
+    expect(screen.queryByText('Acciones Rápidas')).not.toBeInTheDocument();
+  });
+
+  // The dashboard refreshes itself (realtime and every 30 s). Swapping the whole screen for
+  // the skeleton each time destroyed the open dialogs and wiped what had been typed in them.
+  it('keeps an open dialog when the data refreshes', () => {
+    const view = renderDashboard();
+    fireEvent.click(action(/Bloquear Horario/));
+    expect(screen.getByText('Modal de bloqueo')).toBeInTheDocument();
+
+    mocks.loading = true; // a refresh starts
+    view.rerender(
+      <MemoryRouter>
+        <AdminDashboard />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('Modal de bloqueo')).toBeInTheDocument();
+    expect(screen.getByText('Acciones Rápidas')).toBeInTheDocument();
+  });
+
+  it('keeps the new reservation dialog too', () => {
+    const view = renderDashboard();
+    fireEvent.click(action(/Nueva Reserva/));
+    mocks.loading = true;
+    view.rerender(
+      <MemoryRouter>
+        <AdminDashboard />
+      </MemoryRouter>
+    );
     expect(screen.getByText('Modal de reserva')).toBeInTheDocument();
   });
 });
