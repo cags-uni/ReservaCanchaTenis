@@ -127,6 +127,16 @@ export function handleDatabaseError(error: any): HandledError {
           shouldRetry: true,
         };
 
+      case '42501': // insufficient_privilege: a row-level security policy refused the operation
+      case 'PGRST302': // anonymous access is not allowed
+      case 'PGRST303': // the session token was rejected (for example, it expired)
+        return {
+          userMessage:
+            'Tu sesión venció o no tienes permiso para esta acción. Cierra sesión, vuelve a iniciar sesión e intenta de nuevo.',
+          logMessage: `Permission or session error (${errorCode}): ${errorMessage}. Details: ${errorDetails || 'N/A'}`,
+          shouldRetry: false,
+        };
+
       case 'PGRST301':
         return {
           userMessage: 'Error de consulta. Por favor intenta de nuevo.',
@@ -137,7 +147,8 @@ export function handleDatabaseError(error: any): HandledError {
       default:
         // Unknown PostgreSQL error
         return {
-          userMessage: 'Error de base de datos. Por favor intenta de nuevo.',
+          // The code travels with the message so a failure reported from a phone can be traced
+          userMessage: `Error de base de datos (${errorCode}). Por favor intenta de nuevo.`,
           logMessage: `Database error (${errorCode}): ${errorMessage}. Details: ${errorDetails || 'N/A'}`,
           shouldRetry: true,
         };
