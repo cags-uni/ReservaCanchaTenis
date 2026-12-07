@@ -286,6 +286,93 @@ describe('PendingRequests', () => {
     });
   });
 
+  describe('WhatsApp to the client', () => {
+    const whatsappHref = (name: string) =>
+      (screen.getByRole('link', { name: new RegExp('WhatsApp a ' + name) }) as HTMLAnchorElement).href;
+    const whatsappText = (name: string) =>
+      decodeURIComponent(whatsappHref(name).split('?text=')[1]);
+
+    it('does not offer it until a request of the client is confirmed', async () => {
+      renderPage();
+      await screen.findByText('Ana Torres');
+      expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
+    });
+
+    it('tells the client about every request confirmed one by one', async () => {
+      renderPage();
+      await screen.findByText('Ana Torres');
+
+      mocks.rows = [J2, A1];
+      fireEvent.click(screen.getByRole('button', { name: /^Confirmar Cancha 1 2026-06-17 10:00/ }));
+      await screen.findByText('Reserva confirmada');
+      expect(whatsappText('Juan')).toContain('Tu reserva está confirmada:');
+      expect(whatsappText('Juan')).toContain('Hora: 10:00 - 11:00 AM');
+      expect(whatsappText('Juan')).not.toContain('6:00 - 7:00 PM');
+
+      mocks.rows = [A1];
+      fireEvent.click(screen.getByRole('button', { name: /^Confirmar Cancha 2 2026-06-17 18:00/ }));
+      await screen.findByText('2 reservas confirmadas');
+
+      const text = whatsappText('Juan');
+      expect(text).toContain('Tus reservas están confirmadas:');
+      expect(text).toContain('Cancha: Cancha 1');
+      expect(text).toContain('Hora: 10:00 - 11:00 AM');
+      expect(text).toContain('Cancha: Cancha 2');
+      expect(text).toContain('Hora: 6:00 - 7:00 PM');
+      expect(text.match(/Fecha: 17\/06\/2026/g)).toHaveLength(2);
+    });
+
+    it('tells the client about every request confirmed at once', async () => {
+      renderPage();
+      await screen.findByText('Ana Torres');
+
+      mocks.rows = [A1];
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar todas (2)' }));
+      await screen.findByText('2 reservas confirmadas');
+
+      const text = whatsappText('Juan');
+      expect(text).toContain('Hora: 10:00 - 11:00 AM');
+      expect(text).toContain('Hora: 6:00 - 7:00 PM');
+      // Ana's request is still pending: nothing to tell her yet
+      expect(screen.getAllByRole('link', { name: /WhatsApp/ })).toHaveLength(1);
+    });
+
+    it('leaves out the requests that are still pending', async () => {
+      renderPage();
+      await screen.findByText('Ana Torres');
+
+      mocks.rows = [J2, A1];
+      fireEvent.click(screen.getByRole('button', { name: /^Confirmar Cancha 1 2026-06-17 10:00/ }));
+      await screen.findByText('Reserva confirmada');
+
+      // J2 (6:00 PM) is still waiting for the administrator
+      expect(whatsappText('Juan')).not.toContain('Cancha 2');
+      expect(screen.getByRole('button', { name: /^Confirmar Cancha 2 2026-06-17 18:00/ })).toBeInTheDocument();
+    });
+
+    it('does not include a request whose confirmation failed', async () => {
+      mocks.confirmReservation.mockResolvedValue({ success: false, error: 'Ya cancelada.' });
+      renderPage();
+      await screen.findByText('Ana Torres');
+      fireEvent.click(screen.getByRole('button', { name: /^Confirmar Cancha 1 2026-06-17 10:00/ }));
+      await screen.findByText('Ya cancelada.');
+      expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
+    });
+
+    it('lets the administrator hide the confirmed requests of a client', async () => {
+      renderPage();
+      await screen.findByText('Ana Torres');
+
+      mocks.rows = [A1];
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar todas (2)' }));
+      await screen.findByText('2 reservas confirmadas');
+      fireEvent.click(screen.getByRole('button', { name: 'Ocultar' }));
+
+      expect(screen.queryByText('2 reservas confirmadas')).not.toBeInTheDocument();
+      expect(screen.queryByText('Juan Pérez')).not.toBeInTheDocument();
+    });
+  });
+
   describe('Rejecting', () => {
     const openReject = async (name: RegExp | string) => {
       renderPage();

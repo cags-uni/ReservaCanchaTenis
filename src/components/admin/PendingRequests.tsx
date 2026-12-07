@@ -9,7 +9,7 @@ import { Skeleton } from '@/components';
 import { confirmReservation, rejectReservation } from '@/api/reservation';
 import type { Reservation } from '@/types';
 import WhatsAppButton from '@/components/common/WhatsAppButton';
-import { createReservationContactMessage } from '@/lib/whatsappUtils';
+import { createConfirmedReservationsMessage } from '@/lib/whatsappUtils';
 import { formatDateToDD_MM_AAAA, parseLocalDate } from '@/lib/dateUtils';
 
 interface PendingRequestsProps {
@@ -21,7 +21,10 @@ interface ClientRequests {
   key: string;
   customerName: string;
   customerPhone: string;
+  /** Still waiting for the administrator */
   reservations: Reservation[];
+  /** Confirmed from this screen: they are what the WhatsApp message tells the client */
+  confirmed: Reservation[];
   total: number;
   requestedAt: string;
 }
@@ -65,6 +68,9 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
   const [rejectIds, setRejectIds] = useState<string[]>([]);
   const [rejectReason, setRejectReason] = useState('');
   const [processingIds, setProcessingIds] = useState<string[]>([]);
+  // Requests confirmed from this screen. They leave the pending list, but stay on the client's
+  // card so the WhatsApp message covers every confirmed request, however they were confirmed.
+  const [confirmedHere, setConfirmedHere] = useState<Reservation[]>([]);
 
   const fetchPendingRequests = useCallback(async () => {
     setLoading(true);
@@ -92,40 +98,53 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
 
   const groups = useMemo<ClientRequests[]>(() => {
     const term = searchTerm.trim().toLowerCase();
-    const matches = reservations.filter((r) => {
+    const matchesFilters = (r: Reservation) => {
       const matchesSearch =
         !term ||
         r.customer_name.toLowerCase().includes(term) ||
         r.customer_phone.includes(searchTerm.trim());
       const matchesDate = !filterDate || r.date === filterDate;
       return matchesSearch && matchesDate;
-    });
+    };
+    const matches = reservations.filter(matchesFilters);
 
     const byClient = new Map<string, ClientRequests>();
-    for (const r of matches) {
+    const groupFor = (r: Reservation): ClientRequests => {
       const key = r.user_id ?? `${r.customer_phone}|${r.customer_name}`;
-      const group = byClient.get(key);
-      if (group) {
-        group.reservations.push(r);
-        group.total += r.price;
-        if (r.created_at < group.requestedAt) group.requestedAt = r.created_at;
-      } else {
-        byClient.set(key, {
+      let group = byClient.get(key);
+      if (!group) {
+        group = {
           key,
           customerName: r.customer_name,
           customerPhone: r.customer_phone,
-          reservations: [r],
-          total: r.price,
+          reservations: [],
+          confirmed: [],
+          total: 0,
           requestedAt: r.created_at,
-        });
+        };
+        byClient.set(key, group);
       }
+      if (r.created_at < group.requestedAt) group.requestedAt = r.created_at;
+      return group;
+    };
+
+    for (const r of matches) {
+      const group = groupFor(r);
+      group.reservations.push(r);
+      group.total += r.price;
+    }
+    for (const r of confirmedHere.filter(matchesFilters)) {
+      groupFor(r).confirmed.push(r);
     }
 
     const list = Array.from(byClient.values());
-    list.forEach((g) => g.reservations.sort(byDateAsc));
+    list.forEach((g) => {
+      g.reservations.sort(byDateAsc);
+      g.confirmed.sort(byDateAsc);
+    });
     // Oldest request first
     return list.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-  }, [reservations, searchTerm, filterDate]);
+  }, [reservations, confirmedHere, searchTerm, filterDate]);
 
   const isProcessing = (id: string) => processingIds.includes(id);
 
@@ -133,7 +152,8 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
   const processAll = async (
     ids: string[],
     action: (id: string) => Promise<{ success: boolean; error?: string }>,
-    failureText: string
+    failureText: string,
+    onSuccess?: (id: string) => void
   ) => {
     setProcessingIds((prev) => [...prev, ...ids]);
     setError(null);
@@ -143,6 +163,7 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
       try {
         const result = await action(id);
         if (!result.success) failures.push(result.error || failureText);
+        else onSuccess?.(id);
       } catch (err) {
         failures.push(err instanceof Error ? err.message : failureText);
       }
@@ -162,7 +183,20 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
   };
 
   const handleConfirm = (ids: string[]) =>
-    processAll(ids, (id) => confirmReservation(id), 'Error al confirmar la solicitud');
+    processAll(ids, (id) => confirmReservation(id), 'Error al confirmar la solicitud', (id) => {
+      const confirmed = reservations.find((r) => r.id === id);
+      if (!confirmed) return;
+      setConfirmedHere((prev) => [
+        ...prev.filter((r) => r.id !== id),
+        { ...confirmed, status: ReservationStatus.CONFIRMED },
+      ]);
+    });
+
+  /** Takes the confirmed requests of a client off the screen once the client was notified. */
+  const dismissConfirmed = (group: ClientRequests) => {
+    const ids = group.confirmed.map((r) => r.id);
+    setConfirmedHere((prev) => prev.filter((r) => !ids.includes(r.id)));
+  };
 
   const openRejectModal = (ids: string[]) => {
     setRejectIds(ids);
@@ -266,7 +300,7 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
           {groups.map((group) => {
             const ids = group.reservations.map((r) => r.id);
             const busy = ids.some(isProcessing);
-            const first = group.reservations[0];
+            const hasPending = group.reservations.length > 0;
 
             return (
               <Card key={group.key} className="overflow-hidden">
@@ -279,32 +313,72 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
                         Solicitado el{' '}
                         {format(new Date(group.requestedAt), "d 'de' MMMM, HH:mm", { locale: es })}
                       </p>
-                      <WhatsAppButton
-                        className="mt-2"
-                        phone={group.customerPhone}
-                        recipientName={group.customerName}
-                        message={createReservationContactMessage(
-                          group.customerName,
-                          getCourtName(first.court_id),
-                          formatDateToDD_MM_AAAA(first.date),
-                          first.start_hour
-                        )}
-                      />
+                      {group.confirmed.length > 0 && (
+                        <WhatsAppButton
+                          className="mt-2"
+                          phone={group.customerPhone}
+                          recipientName={group.customerName}
+                          message={createConfirmedReservationsMessage(
+                            group.customerName,
+                            group.confirmed.map((r) => ({
+                              courtName: getCourtName(r.court_id),
+                              date: formatDateToDD_MM_AAAA(r.date),
+                              hour: r.start_hour,
+                            }))
+                          )}
+                        />
+                      )}
                     </div>
                     <div className="sm:text-right">
-                      <span className="inline-block px-3 py-1 text-sm font-medium text-yellow-700 bg-yellow-100 rounded-full">
-                        Esperando confirmación
-                      </span>
-                      <p className="mt-2 text-sm text-gray-600">
-                        {group.reservations.length}{' '}
-                        {group.reservations.length === 1 ? 'turno' : 'turnos'} &middot;{' '}
-                        <span className="font-semibold text-green-700">
-                          {formatPriceToPEN(group.total)}
+                      {hasPending ? (
+                        <>
+                          <span className="inline-block px-3 py-1 text-sm font-medium text-yellow-700 bg-yellow-100 rounded-full">
+                            Esperando confirmación
+                          </span>
+                          <p className="mt-2 text-sm text-gray-600">
+                            {group.reservations.length}{' '}
+                            {group.reservations.length === 1 ? 'turno' : 'turnos'} &middot;{' '}
+                            <span className="font-semibold text-green-700">
+                              {formatPriceToPEN(group.total)}
+                            </span>
+                          </p>
+                        </>
+                      ) : (
+                        <span className="inline-block px-3 py-1 text-sm font-medium text-green-700 bg-green-100 rounded-full">
+                          Confirmada
                         </span>
-                      </p>
+                      )}
                     </div>
                   </div>
 
+                  {group.confirmed.length > 0 && (
+                    <div className="mb-3 rounded-lg border border-green-100 bg-green-50 px-3 py-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-sm font-medium text-green-800">
+                          {group.confirmed.length === 1
+                            ? 'Reserva confirmada'
+                            : `${group.confirmed.length} reservas confirmadas`}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => dismissConfirmed(group)}
+                          className="text-xs text-green-700 underline"
+                        >
+                          Ocultar
+                        </button>
+                      </div>
+                      <ul className="mt-1 space-y-0.5 text-sm text-green-900">
+                        {group.confirmed.map((r) => (
+                          <li key={r.id}>
+                            {getCourtName(r.court_id)} &middot; {formatDateToDD_MM_AAAA(r.date)} &middot;{' '}
+                            {formatTime(r.start_hour)} &ndash; {formatTime(r.start_hour + 1)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {hasPending && (
                   <ul className="divide-y divide-gray-100 border border-gray-100 rounded-lg">
                     {group.reservations.map((reservation) => (
                       <li
@@ -367,6 +441,7 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
                       </li>
                     ))}
                   </ul>
+                  )}
 
                   {group.reservations.length > 1 && (
                     <div className="flex justify-end gap-3 pt-3 mt-3 border-t border-gray-100">

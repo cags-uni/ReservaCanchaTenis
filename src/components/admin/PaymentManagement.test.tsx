@@ -103,6 +103,39 @@ describe('PaymentManagement', () => {
     expect(query.neq).toHaveBeenCalledWith('status', 'pending_confirmation');
   });
 
+  it('does not list blocked hours, which have no payment', async () => {
+    const BLOCKED = make({
+      id: 'b1',
+      customer_name: 'BLOQUEADO',
+      status: ReservationStatus.CONFIRMED,
+      payment_status: PaymentStatus.PENDING,
+      price: 0,
+      customer_phone: '',
+      user_id: null,
+      block_reason: 'Mantenimiento',
+      start_hour: 16,
+    });
+    mocks.rows = [IN_REVIEW, UNPAID, BLOCKED];
+    render(<PaymentManagement />);
+    await screen.findByText('Ana Torres');
+    expect(screen.queryByText('BLOQUEADO')).not.toBeInTheDocument();
+    expect(screen.queryByText('Mantenimiento')).not.toBeInTheDocument();
+  });
+
+  it('keeps a rejected payment, even though its reason is saved in block_reason', async () => {
+    const REJECTED_PAYMENT = make({
+      id: 'p1',
+      customer_name: 'Rosa Lima',
+      status: ReservationStatus.REJECTED,
+      payment_status: PaymentStatus.REJECTED,
+      block_reason: 'Comprobante ilegible',
+      start_hour: 17,
+    });
+    mocks.rows = [IN_REVIEW, REJECTED_PAYMENT];
+    render(<PaymentManagement />);
+    expect(await screen.findByText('Rosa Lima')).toBeInTheDocument();
+  });
+
   describe('Same count as the menu', () => {
     // The number next to "Pagos" counts every confirmed reservation with a comprobante in review
     it('lists the reservations of the next 60 days, not only up to today', async () => {

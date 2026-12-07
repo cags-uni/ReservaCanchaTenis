@@ -323,6 +323,38 @@ export function createReservationContactMessage(
 \u{1F4C5} Fecha: ${date}
 \u{1F550} Hora: ${formatHourRange12(hour)}`;
 }
+
+/** A confirmed reservation to include in createConfirmedReservationsMessage. */
+export interface ConfirmedReservationInfo {
+  courtName: string;
+  /** DD/MM/AAAA */
+  date: string;
+  /** 24-hour start hour */
+  hour: number;
+}
+
+/**
+ * Message telling a customer that their reservation(s) were confirmed.
+ * Lists every reservation, one block of court / date / time each.
+ */
+export function createConfirmedReservationsMessage(
+  customerName: string,
+  reservations: ConfirmedReservationInfo[]
+): string {
+  const details = reservations
+    .map(
+      (r) =>
+        `\u{1F3DF}\uFE0F Cancha: ${r.courtName}\n\u{1F4C5} Fecha: ${r.date}\n\u{1F550} Hora: ${formatHourRange12(r.hour)}`
+    )
+    .join('\n\n');
+  const confirmed = reservations.length === 1 ? 'Tu reserva está confirmada' : 'Tus reservas están confirmadas';
+
+  return `¡Hola ${customerName}! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. ${confirmed}:
+
+${details}
+
+¡Disfruta del tenis!`;
+}
 // ============================================
 // Helper Functions
 // ============================================

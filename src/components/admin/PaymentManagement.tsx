@@ -126,7 +126,11 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         .order('created_at', { ascending: false });
 
       if (fetchError) throw new Error(fetchError.message);
-      const rows = (data ?? []) as Reservation[];
+      // Blocked hours are stored as reservations but never generate a payment.
+      // (A rejected payment also keeps its reason in block_reason, so those stay.)
+      const rows = ((data ?? []) as Reservation[]).filter(
+        (r) => !r.block_reason || r.status === ReservationStatus.REJECTED
+      );
       setReservations(rows);
 
       // Comprobantes uploaded by the clients (a failure here must not hide the payments)

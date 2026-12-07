@@ -11,6 +11,7 @@ import {
   generateSupportLink,
   createReservationConfirmationMessage,
   createReservationContactMessage,
+  createConfirmedReservationsMessage,
   createCancellationMessage,
   createPaymentReminderMessage,
   createBlockNotificationMessage,
@@ -225,6 +226,36 @@ describe('whatsappUtils', () => {
       expect(message).toContain('Cancha 2');
       expect(message).toContain('15/01/2024');
       expect(message).toContain('6:00 - 7:00 PM');
+      expect(message).not.toContain('confirmada');
+    });
+  });
+
+  describe('createConfirmedReservationsMessage', () => {
+    it('uses the club template with the details of one reservation', () => {
+      const message = createConfirmedReservationsMessage('Juan', [
+        { courtName: 'Cancha 2', date: '15/01/2024', hour: 18 },
+      ]);
+      expect(message).toContain('¡Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado.');
+      expect(message).toContain('Tu reserva está confirmada:');
+      expect(message).toContain('\u{1F3DF}\uFE0F Cancha: Cancha 2');
+      expect(message).toContain('\u{1F4C5} Fecha: 15/01/2024');
+      expect(message).toContain('\u{1F550} Hora: 6:00 - 7:00 PM');
+      expect(message.endsWith('¡Disfruta del tenis!')).toBe(true);
+    });
+
+    it('lists every confirmed reservation', () => {
+      const message = createConfirmedReservationsMessage('Juan', [
+        { courtName: 'Cancha 1', date: '15/01/2024', hour: 9 },
+        { courtName: 'Cancha 2', date: '16/01/2024', hour: 18 },
+      ]);
+      expect(message).toContain('Tus reservas están confirmadas:');
+      expect(message).toContain('Cancha: Cancha 1');
+      expect(message).toContain('Fecha: 15/01/2024');
+      expect(message).toContain('Hora: 9:00 - 10:00 AM');
+      expect(message).toContain('Cancha: Cancha 2');
+      expect(message).toContain('Fecha: 16/01/2024');
+      expect(message).toContain('Hora: 6:00 - 7:00 PM');
+      expect(message.match(/Cancha:/g)).toHaveLength(2);
     });
   });
   describe('createCancellationMessage', () => {
