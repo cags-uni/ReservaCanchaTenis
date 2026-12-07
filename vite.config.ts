@@ -31,9 +31,12 @@ export default defineConfig({
     minify: 'terser',
     terserOptions: {
       compress: {
-        drop_console: true,
+        // console.error and console.warn must survive in production: they are the only way to
+        // see the technical detail of a failure reported from a phone. Only the debugging
+        // output (log, info, debug, trace) is removed.
+        drop_console: false,
         drop_debugger: true,
-        pure_funcs: ['console.debug', 'console.trace'],
+        pure_funcs: ['console.log', 'console.info', 'console.debug', 'console.trace'],
         passes: 2,
       },
       mangle: {
