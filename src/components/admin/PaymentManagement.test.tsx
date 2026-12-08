@@ -226,6 +226,161 @@ describe('PaymentManagement', () => {
     expect(screen.getByText('Juan P\u00e9rez')).toBeInTheDocument();
   });
 
+  describe('WhatsApp to the client', () => {
+    const J2 = make({ id: 'r4', customer_name: 'Juan P\u00e9rez', start_hour: 18 });
+    const thanksLink = (name: string) =>
+      screen.getByRole('link', { name: new RegExp('WhatsApp a ' + name) }) as HTMLAnchorElement;
+
+    it('has no WhatsApp button on each reservation', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
+    });
+
+    it('thanks the client for the payment once it is confirmed', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      fireEvent.click(within(rowOf('Juan P\u00e9rez')).getByRole('button', { name: 'Confirmar' }));
+
+      await screen.findByText('Pagos confirmados');
+      const text = decodeURIComponent(thanksLink('Juan').href.split('?text=')[1]);
+      expect(text).toBe(
+        '\u00a1Hola Juan P\u00e9rez! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. \u00a1Gracias por tu pago!'
+      );
+      expect(thanksLink('Juan').href).toContain('wa.me/51987654321');
+    });
+
+    it('sends one message for all the payments confirmed one by one', async () => {
+      mocks.rows = [IN_REVIEW, J2, UNPAID];
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Confirmar' })[0]);
+      await screen.findByText(/^1 reserva pagada/);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Confirmar' })[1]);
+      await screen.findByText(/2 reservas pagadas/);
+
+      expect(mocks.confirmPayment).toHaveBeenCalledTimes(2);
+      expect(screen.getAllByRole('link', { name: /WhatsApp/ })).toHaveLength(1);
+    });
+
+    it('does not thank for a payment that could not be confirmed', async () => {
+      mocks.confirmPayment.mockResolvedValue({ success: false, error: 'Ya fue atendida.' });
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      fireEvent.click(within(rowOf('Juan P\u00e9rez')).getByRole('button', { name: 'Confirmar' }));
+
+      await screen.findByText('Ya fue atendida.');
+      expect(screen.queryByText('Pagos confirmados')).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
+    });
+
+    it('lets the administrator hide the notice once the client was told', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      fireEvent.click(within(rowOf('Juan P\u00e9rez')).getByRole('button', { name: 'Confirmar' }));
+      await screen.findByText('Pagos confirmados');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Ocultar' }));
+      expect(screen.queryByText('Pagos confirmados')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Writing to a client about the payment', () => {
+    const ANA_2 = make({
+      id: 'r5',
+      customer_name: 'Ana Torres',
+      payment_status: PaymentStatus.PENDING,
+      court_id: 2,
+      start_hour: 19,
+      price: 40,
+    });
+    const open = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: `Escribir a ${name} sobre su pago` }));
+      return screen.findByRole('dialog');
+    };
+    const preview = () => screen.getByTestId('follow-up-preview').textContent ?? '';
+
+    it('starts from the reservation of the row, with the reminder text for an unpaid one', async () => {
+      mocks.rows = [IN_REVIEW, { ...UNPAID, user_id: 'user-2' }, { ...ANA_2, user_id: 'user-2' }];
+      render(<PaymentManagement />);
+      await screen.findAllByText('Ana Torres');
+      const buttons = screen.getAllByRole('button', { name: 'Escribir a Ana Torres sobre su pago' });
+      fireEvent.click(buttons[0]);
+      const dialog = await screen.findByRole('dialog');
+
+      expect(within(dialog).getByLabelText('Tipo de mensaje')).toHaveValue('unpaid');
+      expect(preview()).toContain('Hola Ana Torres!');
+      expect(preview()).toContain('a\u00fan no hemos recibido el pago');
+      // Only the reservation of the row, not the other one of the same client
+      expect(preview().match(/Cancha:/g)).toHaveLength(1);
+    });
+
+    it('can include more reservations of the same client, and not those of other clients', async () => {
+      mocks.rows = [IN_REVIEW, { ...UNPAID, user_id: 'user-2' }, { ...ANA_2, user_id: 'user-2' }];
+      render(<PaymentManagement />);
+      await screen.findAllByText('Ana Torres');
+      fireEvent.click(screen.getAllByRole('button', { name: 'Escribir a Ana Torres sobre su pago' })[0]);
+      const dialog = await screen.findByRole('dialog');
+
+      const boxes = within(dialog).getAllByRole('checkbox');
+      expect(boxes).toHaveLength(2); // Juan's reservation is not offered
+      expect(boxes.filter((b) => (b as HTMLInputElement).checked)).toHaveLength(1);
+
+      boxes.filter((b) => !(b as HTMLInputElement).checked).forEach((b) => fireEvent.click(b));
+      expect(preview().match(/Cancha:/g)).toHaveLength(2);
+      expect(preview()).toContain('Monto: S/ 40.00');
+
+      fireEvent.click(boxes[0]);
+      expect(preview().match(/Cancha:/g)).toHaveLength(1);
+    });
+
+    it('changes the text with the type of message, and lets the administrator edit it', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      const dialog = await open('Ana Torres');
+
+      fireEvent.change(within(dialog).getByLabelText('Tipo de mensaje'), { target: { value: 'partial' } });
+      expect(preview()).toContain('falta completar el monto');
+      expect((within(dialog).getByLabelText('Texto del mensaje') as HTMLTextAreaElement).value).toContain(
+        'falta completar el monto'
+      );
+
+      fireEvent.change(within(dialog).getByLabelText('Texto del mensaje'), {
+        target: { value: 'Te esperamos el viernes.' },
+      });
+      expect(preview()).toContain('Leoncio Prado. Te esperamos el viernes.');
+      expect(preview()).not.toContain('falta completar el monto');
+    });
+
+    it('suggests the rejected-payment text for a cancelled reservation', async () => {
+      mocks.rows = [IN_REVIEW, CANCELLED];
+      render(<PaymentManagement />);
+      await screen.findByText('Pedro G\u00f3mez');
+      const dialog = await open('Pedro G\u00f3mez');
+      expect(within(dialog).getByLabelText('Tipo de mensaje')).toHaveValue('rejected');
+      expect(preview()).toContain('No pudimos validar tu pago');
+    });
+
+    it('opens WhatsApp with the message the administrator sees', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      const dialog = await open('Ana Torres');
+
+      const link = within(dialog).getByRole('link', { name: /WhatsApp a Ana Torres/ }) as HTMLAnchorElement;
+      expect(link.href).toContain('wa.me/51987654321');
+      expect(decodeURIComponent(link.href.split('?text=')[1])).toBe(preview());
+    });
+
+    it('closes without sending anything', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      const dialog = await open('Ana Torres');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+  });
+
   describe('Reservation with a comprobante in review', () => {
     it('confirms the payment', async () => {
       render(<PaymentManagement />);

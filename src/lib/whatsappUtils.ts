@@ -324,6 +324,68 @@ export function createReservationContactMessage(
 \u{1F550} Hora: ${formatHourRange12(hour)}`;
 }
 
+/**
+ * Message thanking a customer for a payment the administrator confirmed.
+ * One message covers every reservation paid, so it carries no reservation details.
+ */
+export function createPaymentThanksMessage(customerName: string): string {
+  return `¡Hola ${customerName}! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. ¡Gracias por tu pago!`;
+}
+
+export type FollowUpTemplateId = 'unpaid' | 'rejected' | 'partial' | 'custom';
+
+/** Ready-made texts for writing to a client about the payment of their reservations. */
+export const FOLLOW_UP_TEMPLATES: ReadonlyArray<{ id: FollowUpTemplateId; label: string; text: string }> = [
+  {
+    id: 'unpaid',
+    label: 'Recordatorio: a\u00fan no ha pagado',
+    text: 'Te recordamos que a\u00fan no hemos recibido el pago de lo siguiente. Por favor sube tu comprobante en \u00abMis reservas\u00bb para asegurar tu horario:',
+  },
+  {
+    id: 'rejected',
+    label: 'Pago rechazado',
+    text: 'No pudimos validar tu pago de lo siguiente. Por favor revisa tu comprobante y vuelve a subirlo en \u00abMis reservas\u00bb:',
+  },
+  {
+    id: 'partial',
+    label: 'Falta parte del pago',
+    text: 'Hemos recibido tu pago, pero a\u00fan falta completar el monto de lo siguiente. Por favor env\u00edanos el comprobante del saldo restante:',
+  },
+  { id: 'custom', label: 'Mensaje propio', text: '' },
+];
+
+/** A reservation to mention in createPaymentFollowUpMessage. */
+export interface FollowUpReservationInfo {
+  courtName: string;
+  /** DD/MM/AAAA */
+  date: string;
+  /** 24-hour start hour */
+  hour: number;
+  price: number;
+}
+
+/**
+ * Message the administrator sends about the payment of some reservations of a client:
+ * the greeting, the text (a template or their own) and the details of each reservation.
+ */
+export function createPaymentFollowUpMessage(
+  customerName: string,
+  body: string,
+  reservations: FollowUpReservationInfo[]
+): string {
+  const text = body.trim();
+  const greeting = `\u00a1Hola ${customerName}! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado.${text ? ` ${text}` : ''}`;
+  if (reservations.length === 0) return greeting;
+
+  const details = reservations
+    .map(
+      (r) =>
+        `\u{1F3DF}\uFE0F Cancha: ${r.courtName}\n\u{1F4C5} Fecha: ${r.date}\n\u{1F550} Hora: ${formatHourRange12(r.hour)}\n\u{1F4B0} Monto: S/ ${r.price.toFixed(2)}`
+    )
+    .join('\n\n');
+  return `${greeting}\n\n${details}`;
+}
+
 /** A confirmed reservation to include in createConfirmedReservationsMessage. */
 export interface ConfirmedReservationInfo {
   courtName: string;

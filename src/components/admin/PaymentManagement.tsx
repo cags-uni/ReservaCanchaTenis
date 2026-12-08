@@ -12,8 +12,9 @@ import ComprobanteGallery from '@/components/common/ComprobanteGallery';
 import { getCurrentAdminUser } from '@/api/auditLog';
 import type { Reservation } from '@/types';
 import WhatsAppButton from '@/components/common/WhatsAppButton';
-import { createReservationContactMessage } from '@/lib/whatsappUtils';
-import { formatDateToDD_MM_AAAA, parseLocalDate } from '@/lib/dateUtils';
+import ClientMessageModal from './ClientMessageModal';
+import { createPaymentThanksMessage } from '@/lib/whatsappUtils';
+import { parseLocalDate } from '@/lib/dateUtils';
 
 interface PaymentManagementProps {
   onRefresh?: () => void;
@@ -46,6 +47,8 @@ const getPaymentBadge = (r: Reservation): { label: string; color: string } =>
   r.status === ReservationStatus.REJECTED
     ? { label: 'Reserva cancelada', color: 'bg-red-100 text-red-700' }
     : STATUS_LABELS[r.payment_status];
+
+const clientKeyOf = (r: Reservation): string => r.user_id ?? `${r.customer_phone}|${r.customer_name}`;
 
 // Loading skeleton for table rows
 const TableRowSkeleton: React.FC = () => (
@@ -97,6 +100,11 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   const [rejectMode, setRejectMode] = useState<'comprobante' | 'reservation'>('reservation');
   const [comprobantes, setComprobantes] = useState<Record<string, PaymentComprobante[]>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
+  // Payments confirmed from this screen. The client gets one WhatsApp message for all of them,
+  // however they were confirmed (one by one or not).
+  const [paidHere, setPaidHere] = useState<Reservation[]>([]);
+  // Reservation the administrator started writing to the client from
+  const [messageTarget, setMessageTarget] = useState<Reservation | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
 
   // Filters
@@ -173,6 +181,38 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
     });
   }, [reservations, searchTerm, statusFilter, paymentMethodFilter]);
 
+  /** Clients whose payments were confirmed from this screen, one entry per client. */
+  const paidClients = useMemo(() => {
+    const byClient = new Map<
+      string,
+      { key: string; customerName: string; customerPhone: string; reservations: Reservation[] }
+    >();
+    for (const r of paidHere) {
+      const key = clientKeyOf(r);
+      const client = byClient.get(key);
+      if (client) client.reservations.push(r);
+      else
+        byClient.set(key, {
+          key,
+          customerName: r.customer_name,
+          customerPhone: r.customer_phone,
+          reservations: [r],
+        });
+    }
+    const list = Array.from(byClient.values());
+    list.forEach((c) =>
+      c.reservations.sort(
+        (a, b) => a.date.localeCompare(b.date) || a.start_hour - b.start_hour || a.court_id - b.court_id
+      )
+    );
+    return list;
+  }, [paidHere]);
+
+  const dismissPaidClient = (key: string) => {
+    const ids = paidClients.find((c) => c.key === key)?.reservations.map((r) => r.id) ?? [];
+    setPaidHere((prev) => prev.filter((r) => !ids.includes(r.id)));
+  };
+
   // Statistics
   const stats = useMemo(() => {
     const today = format(new Date(), 'yyyy-MM-dd');
@@ -209,6 +249,10 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         throw new Error(result.error || 'Error al confirmar el pago');
       }
 
+      setPaidHere((prev) => [
+        ...prev.filter((r) => r.id !== reservation.id),
+        { ...reservation, status: ReservationStatus.PAID, payment_status: PaymentStatus.PAID },
+      ]);
       await fetchPayments();
       onRefresh?.();
     } catch (err) {
@@ -529,6 +573,49 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         </Alert>
       )}
 
+      {/* One WhatsApp message per client for every payment confirmed here */}
+      {paidClients.length > 0 && (
+        <Card className="border border-green-200 bg-green-50">
+          <h3 className="text-sm font-semibold text-green-800">Pagos confirmados</h3>
+          <p className="text-xs text-green-700">
+            Un solo mensaje por cliente, aunque haya confirmado varias reservas.
+          </p>
+          <ul className="mt-3 divide-y divide-green-100">
+            {paidClients.map((client) => (
+              <li
+                key={client.key}
+                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-2"
+              >
+                <div>
+                  <p className="text-sm font-medium text-gray-900">{client.customerName}</p>
+                  <p className="text-xs text-gray-600">
+                    {client.reservations.length === 1
+                      ? '1 reserva pagada'
+                      : `${client.reservations.length} reservas pagadas`}{' '}
+                    &middot;{' '}
+                    {formatPriceToPEN(client.reservations.reduce((sum, r) => sum + r.price, 0))}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <WhatsAppButton
+                    phone={client.customerPhone}
+                    recipientName={client.customerName}
+                    message={createPaymentThanksMessage(client.customerName)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => dismissPaidClient(client.key)}
+                    className="text-xs text-green-700 underline"
+                  >
+                    Ocultar
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
       {/* Payments Table */}
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
@@ -571,17 +658,14 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                     <td className="px-4 py-4">
                       <div className="text-sm font-medium text-gray-900">{reservation.customer_name}</div>
                       <div className="text-sm text-gray-500">{reservation.customer_phone}</div>
-                      <WhatsAppButton
-                        className="mt-1"
-                        phone={reservation.customer_phone}
-                        recipientName={reservation.customer_name}
-                        message={createReservationContactMessage(
-                          reservation.customer_name,
-                          getCourtName(reservation.court_id),
-                          formatDateToDD_MM_AAAA(reservation.date),
-                          reservation.start_hour
-                        )}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setMessageTarget(reservation)}
+                        aria-label={`Escribir a ${reservation.customer_name} sobre su pago`}
+                        className="mt-1 inline-flex items-center rounded-lg border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-green-500"
+                      >
+                        Escribir al cliente
+                      </button>
                     </td>
                     <td className="px-4 py-4">
                       <div className="text-sm text-gray-900">{getCourtName(reservation.court_id)}</div>
@@ -688,6 +772,19 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
           </span>
         </div>
       </Card>
+
+      {/* Write to a client about the payment of some of their reservations */}
+      {messageTarget && (
+        <ClientMessageModal
+          key={messageTarget.id}
+          customerName={messageTarget.customer_name}
+          customerPhone={messageTarget.customer_phone}
+          reservations={reservations.filter((r) => clientKeyOf(r) === clientKeyOf(messageTarget))}
+          initialReservationId={messageTarget.id}
+          getStatusLabel={(r) => getPaymentBadge(r).label}
+          onClose={() => setMessageTarget(null)}
+        />
+      )}
 
       {/* Zoom of a legacy comprobante (stored as a public URL) */}
       <Modal

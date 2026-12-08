@@ -12,6 +12,9 @@ import {
   createReservationConfirmationMessage,
   createReservationContactMessage,
   createConfirmedReservationsMessage,
+  createPaymentThanksMessage,
+  createPaymentFollowUpMessage,
+  FOLLOW_UP_TEMPLATES,
   createCancellationMessage,
   createPaymentReminderMessage,
   createBlockNotificationMessage,
@@ -227,6 +230,52 @@ describe('whatsappUtils', () => {
       expect(message).toContain('15/01/2024');
       expect(message).toContain('6:00 - 7:00 PM');
       expect(message).not.toContain('confirmada');
+    });
+  });
+
+  describe('createPaymentFollowUpMessage', () => {
+    const res = (courtName: string, date: string, hour: number, price: number) => ({
+      courtName,
+      date,
+      hour,
+      price,
+    });
+
+    it('puts the greeting and the text together, then every reservation', () => {
+      const message = createPaymentFollowUpMessage('Juan', 'Falta tu pago:', [
+        res('Cancha 1', '15/01/2024', 9, 50),
+        res('Cancha 2', '16/01/2024', 18, 40),
+      ]);
+      expect(message.startsWith('\u00a1Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. Falta tu pago:\n\n')).toBe(true);
+      expect(message).toContain('\u{1F3DF}\uFE0F Cancha: Cancha 1');
+      expect(message).toContain('\u{1F550} Hora: 9:00 - 10:00 AM');
+      expect(message).toContain('\u{1F4B0} Monto: S/ 50.00');
+      expect(message).toContain('\u{1F4C5} Fecha: 16/01/2024');
+      expect(message).toContain('\u{1F4B0} Monto: S/ 40.00');
+    });
+
+    it('works without reservations', () => {
+      expect(createPaymentFollowUpMessage('Juan', 'Hola de nuevo.', [])).toBe(
+        '\u00a1Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. Hola de nuevo.'
+      );
+    });
+
+    it('works without a text', () => {
+      const message = createPaymentFollowUpMessage('Juan', '   ', [res('Cancha 1', '15/01/2024', 9, 50)]);
+      expect(message).toContain('Leoncio Prado.\n\n\u{1F3DF}');
+    });
+
+    it('offers the reminder, rejected, partial and own-text templates', () => {
+      expect(FOLLOW_UP_TEMPLATES.map((t) => t.id)).toEqual(['unpaid', 'rejected', 'partial', 'custom']);
+      expect(FOLLOW_UP_TEMPLATES.find((t) => t.id === 'custom')?.text).toBe('');
+    });
+  });
+
+  describe('createPaymentThanksMessage', () => {
+    it('thanks the customer for the payment', () => {
+      expect(createPaymentThanksMessage('Juan')).toBe(
+        '¡Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. ¡Gracias por tu pago!'
+      );
     });
   });
 
