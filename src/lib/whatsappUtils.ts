@@ -339,17 +339,17 @@ export const FOLLOW_UP_TEMPLATES: ReadonlyArray<{ id: FollowUpTemplateId; label:
   {
     id: 'unpaid',
     label: 'Recordatorio: a\u00fan no ha pagado',
-    text: 'Te recordamos que a\u00fan no hemos recibido el pago de lo siguiente. Por favor sube tu comprobante en \u00abMis reservas\u00bb para asegurar tu horario:',
+    text: 'Te recordamos que a\u00fan no hemos recibido tu pago. Por favor sube tu comprobante en \u00abMis reservas\u00bb para regularizar las siguientes reservas:',
   },
   {
     id: 'rejected',
     label: 'Pago rechazado',
-    text: 'No pudimos validar tu pago de lo siguiente. Por favor revisa tu comprobante y vuelve a subirlo en \u00abMis reservas\u00bb:',
+    text: 'No pudimos validar tu pago. Por favor revisa tu comprobante y vuelve a subirlo en \u00abMis reservas\u00bb para regularizar las siguientes reservas:',
   },
   {
     id: 'partial',
     label: 'Falta parte del pago',
-    text: 'Hemos recibido tu pago, pero a\u00fan falta completar el monto de lo siguiente. Por favor env\u00edanos el comprobante del saldo restante:',
+    text: 'Hemos recibido tu pago, pero vemos que el monto es insuficiente. Por favor env\u00edanos el comprobante del saldo restante para regularizar las siguientes reservas:',
   },
   { id: 'custom', label: 'Mensaje propio', text: '' },
 ];

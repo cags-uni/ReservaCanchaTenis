@@ -286,6 +286,99 @@ describe('PaymentManagement', () => {
     });
   });
 
+  it('shows the whole hour range, not only the start', async () => {
+    render(<PaymentManagement />);
+    await screen.findByText('Ana Torres');
+    // UNPAID starts at 12:00
+    expect(within(rowOf('Ana Torres')).getByText(/12:00\s*\u2013\s*13:00/)).toBeInTheDocument();
+  });
+
+  describe('Exporting', () => {
+    it('writes the whole hour range in the CSV', async () => {
+      const blobs: Blob[] = [];
+      const createObjectURL = vi.fn((blob: Blob) => {
+        blobs.push(blob);
+        return 'blob:payments';
+      });
+      Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      fireEvent.click(screen.getByRole('button', { name: 'Exportar CSV' }));
+
+      expect(click).toHaveBeenCalled();
+      const text = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsText(blobs[0]);
+      });
+      const [header, ...lines] = text.split('\n');
+      expect(header).toContain('Hora');
+      expect(lines.some((line) => line.includes('Ana Torres') && line.includes('12:00 - 13:00'))).toBe(true);
+      click.mockRestore();
+    });
+  });
+
+  describe('On a phone', () => {
+    const matchMedia = (matches: boolean) =>
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: () => ({
+          matches,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }),
+      });
+    afterEach(() => {
+      // jsdom has no matchMedia: back to the wide-screen table
+      delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+    });
+
+    it('shows one card per payment instead of a table', async () => {
+      matchMedia(true);
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      const list = screen.getByRole('list', { name: 'Pagos' });
+      expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    });
+
+    it('shows everything of a payment in its card, with the hour range', async () => {
+      matchMedia(true);
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+
+      const card = screen.getByText('Ana Torres').closest('li') as HTMLElement;
+      expect(within(card).getByText('Pendiente')).toBeInTheDocument();
+      expect(within(card).getByText(/12:00\s*\u2013\s*13:00/)).toBeInTheDocument();
+      expect(within(card).getByText('S/ 50.00')).toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: 'Escribir a Ana Torres sobre su pago' })).toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: 'Marcar Recibido' })).toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: 'Rechazar' })).toBeInTheDocument();
+    });
+
+    it('confirms a payment from its card', async () => {
+      matchMedia(true);
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+
+      const card = screen.getByText('Juan P\u00e9rez').closest('li') as HTMLElement;
+      fireEvent.click(within(card).getByRole('button', { name: 'Confirmar' }));
+      await waitFor(() => expect(mocks.confirmPayment).toHaveBeenCalledWith('r1'));
+    });
+
+    it('keeps the table on wide screens', async () => {
+      matchMedia(false);
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: 'Pagos' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('Writing to a client about the payment', () => {
     const ANA_2 = make({
       id: 'r5',
@@ -311,7 +404,9 @@ describe('PaymentManagement', () => {
 
       expect(within(dialog).getByLabelText('Tipo de mensaje')).toHaveValue('unpaid');
       expect(preview()).toContain('Hola Ana Torres!');
-      expect(preview()).toContain('a\u00fan no hemos recibido el pago');
+      expect(preview()).toContain(
+        'a\u00fan no hemos recibido tu pago. Por favor sube tu comprobante en \u00abMis reservas\u00bb para regularizar las siguientes reservas:'
+      );
       // Only the reservation of the row, not the other one of the same client
       expect(preview().match(/Cancha:/g)).toHaveLength(1);
     });
@@ -341,16 +436,16 @@ describe('PaymentManagement', () => {
       const dialog = await open('Ana Torres');
 
       fireEvent.change(within(dialog).getByLabelText('Tipo de mensaje'), { target: { value: 'partial' } });
-      expect(preview()).toContain('falta completar el monto');
+      expect(preview()).toContain('vemos que el monto es insuficiente');
       expect((within(dialog).getByLabelText('Texto del mensaje') as HTMLTextAreaElement).value).toContain(
-        'falta completar el monto'
+        'vemos que el monto es insuficiente'
       );
 
       fireEvent.change(within(dialog).getByLabelText('Texto del mensaje'), {
         target: { value: 'Te esperamos el viernes.' },
       });
       expect(preview()).toContain('Leoncio Prado. Te esperamos el viernes.');
-      expect(preview()).not.toContain('falta completar el monto');
+      expect(preview()).not.toContain('vemos que el monto es insuficiente');
     });
 
     it('suggests the rejected-payment text for a cancelled reservation', async () => {
@@ -359,7 +454,9 @@ describe('PaymentManagement', () => {
       await screen.findByText('Pedro G\u00f3mez');
       const dialog = await open('Pedro G\u00f3mez');
       expect(within(dialog).getByLabelText('Tipo de mensaje')).toHaveValue('rejected');
-      expect(preview()).toContain('No pudimos validar tu pago');
+      expect(preview()).toContain(
+        'No pudimos validar tu pago. Por favor revisa tu comprobante y vuelve a subirlo en \u00abMis reservas\u00bb para regularizar las siguientes reservas:'
+      );
     });
 
     it('opens WhatsApp with the message the administrator sees', async () => {

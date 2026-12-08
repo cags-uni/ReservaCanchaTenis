@@ -13,6 +13,7 @@ import { getCurrentAdminUser } from '@/api/auditLog';
 import type { Reservation } from '@/types';
 import WhatsAppButton from '@/components/common/WhatsAppButton';
 import ClientMessageModal from './ClientMessageModal';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { createPaymentThanksMessage } from '@/lib/whatsappUtils';
 import { parseLocalDate } from '@/lib/dateUtils';
 
@@ -106,6 +107,8 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   // Reservation the administrator started writing to the client from
   const [messageTarget, setMessageTarget] = useState<Reservation | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
+  // Phones show one card per payment: the table is too wide to read without scrolling sideways
+  const isMobile = useMediaQuery('(max-width: 767px)');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -340,6 +343,84 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
     return `${hour.toString().padStart(2, '0')}:00`;
   };
 
+  const hasComprobante = (r: Reservation) =>
+    (comprobantes[r.id]?.length ?? 0) > 0 || !!r.voucher_url;
+
+  const renderComprobante = (reservation: Reservation) =>
+    (comprobantes[reservation.id]?.length ?? 0) > 0 ? (
+      <ComprobanteGallery comprobantes={comprobantes[reservation.id]} />
+    ) : reservation.voucher_url ? (
+      <button
+        onClick={() => setSelectedVoucher(reservation.voucher_url)}
+        className="relative w-12 h-12 rounded-lg overflow-hidden border border-gray-200 hover:ring-2 hover:ring-green-500 transition-all"
+      >
+        <img src={reservation.voucher_url} alt="Comprobante" className="w-full h-full object-cover" />
+      </button>
+    ) : (
+      <span className="text-sm text-gray-400">-</span>
+    );
+
+  // Only reservations the administrator confirmed can be paid or refused
+  const renderActions = (reservation: Reservation) => (
+    <div className="flex flex-wrap justify-end gap-2">
+      {reservation.status === ReservationStatus.CONFIRMED && (
+        <>
+          {reservation.payment_status === PaymentStatus.PENDING && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleMarkAsReceived(reservation)}
+              isLoading={processingId === reservation.id}
+            >
+              Marcar Recibido
+            </Button>
+          )}
+          {reservation.payment_status === PaymentStatus.VOUCHER_RECEIVED && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => handleConfirmPayment(reservation)}
+              isLoading={processingId === reservation.id}
+            >
+              Confirmar
+            </Button>
+          )}
+          {reservation.payment_status === PaymentStatus.VOUCHER_RECEIVED && (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => openRejectModal(reservation.id, 'comprobante')}
+              disabled={processingId === reservation.id}
+            >
+              Rechazar comprobante
+            </Button>
+          )}
+          {reservation.payment_status === PaymentStatus.PENDING && (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => openRejectModal(reservation.id, 'reservation')}
+              disabled={processingId === reservation.id}
+            >
+              Rechazar
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  const writeButton = (reservation: Reservation) => (
+    <button
+      type="button"
+      onClick={() => setMessageTarget(reservation)}
+      aria-label={`Escribir a ${reservation.customer_name} sobre su pago`}
+      className="inline-flex items-center rounded-lg border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-green-500"
+    >
+      Escribir al cliente
+    </button>
+  );
+
   const exportToCSV = () => {
     const headers = ['ID', 'Cliente', 'Teléfono', 'Cancha', 'Fecha', 'Hora', 'Monto', 'Estado', 'Método', 'Creado'];
     const rows = filteredReservations.map((r) => [
@@ -348,7 +429,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       r.customer_phone,
       getCourtName(r.court_id),
       r.date,
-      formatTime(r.start_hour),
+      `${formatTime(r.start_hour)} - ${formatTime(r.start_hour + 1)}`,
       r.price.toFixed(2),
       getPaymentBadge(r).label,
       PAYMENT_METHODS.find((m) => m.id === inferPaymentMethod(r))?.label || 'No especificado',
@@ -618,6 +699,53 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
 
       {/* Payments Table */}
       <Card className="overflow-hidden">
+        {isMobile ? (
+          <ul aria-label="Pagos" className="divide-y divide-gray-200">
+            {filteredReservations.length === 0 ? (
+              <li className="px-4 py-8 text-center text-gray-500">
+                {loading ? 'Cargando...' : 'No se encontraron pagos con los filtros aplicados'}
+              </li>
+            ) : (
+              filteredReservations.map((reservation) => (
+                <li key={reservation.id} className="space-y-3 px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-gray-900">{reservation.customer_name}</p>
+                      <p className="text-sm text-gray-500">{reservation.customer_phone}</p>
+                    </div>
+                    <span
+                      className={`shrink-0 px-2 py-1 text-xs font-medium rounded-full ${getPaymentBadge(reservation).color}`}
+                    >
+                      {getPaymentBadge(reservation).label}
+                    </span>
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3 border-t border-gray-100 pt-3">
+                    <div>
+                      <p className="text-sm text-gray-900">{getCourtName(reservation.court_id)}</p>
+                      <p className="text-sm text-gray-500">
+                        {format(parseLocalDate(reservation.date), "d 'de' MMMM", { locale: es })}
+                      </p>
+                      <p className="text-sm text-gray-500">
+                        {formatTime(reservation.start_hour)} &ndash; {formatTime(reservation.start_hour + 1)}
+                      </p>
+                    </div>
+                    <span className="text-base font-semibold text-green-700">
+                      {formatPriceToPEN(reservation.price)}
+                    </span>
+                  </div>
+
+                  {hasComprobante(reservation) && <div>{renderComprobante(reservation)}</div>}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {writeButton(reservation)}
+                    {renderActions(reservation)}
+                  </div>
+                </li>
+              ))
+            )}
+          </ul>
+        ) : (
         <div className="overflow-x-auto">
           <table ref={tableRef} className="w-full">
             <thead className="bg-gray-50">
@@ -658,19 +786,13 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                     <td className="px-4 py-4">
                       <div className="text-sm font-medium text-gray-900">{reservation.customer_name}</div>
                       <div className="text-sm text-gray-500">{reservation.customer_phone}</div>
-                      <button
-                        type="button"
-                        onClick={() => setMessageTarget(reservation)}
-                        aria-label={`Escribir a ${reservation.customer_name} sobre su pago`}
-                        className="mt-1 inline-flex items-center rounded-lg border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-green-500"
-                      >
-                        Escribir al cliente
-                      </button>
+                      <div className="mt-1">{writeButton(reservation)}</div>
                     </td>
                     <td className="px-4 py-4">
                       <div className="text-sm text-gray-900">{getCourtName(reservation.court_id)}</div>
                       <div className="text-sm text-gray-500">
-                        {format(parseLocalDate(reservation.date), "d 'de' MMMM", { locale: es })} - {formatTime(reservation.start_hour)}
+                        {format(parseLocalDate(reservation.date), "d 'de' MMMM", { locale: es })} - {formatTime(reservation.start_hour)} &ndash;{' '}
+                        {formatTime(reservation.start_hour + 1)}
                       </div>
                     </td>
                     <td className="px-4 py-4">
@@ -689,71 +811,10 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                       </span>
                     </td>
                     <td className="px-4 py-4">
-                      {(comprobantes[reservation.id]?.length ?? 0) > 0 ? (
-                        <ComprobanteGallery comprobantes={comprobantes[reservation.id]} />
-                      ) : reservation.voucher_url ? (
-                        <button
-                          onClick={() => setSelectedVoucher(reservation.voucher_url)}
-                          className="relative w-12 h-12 rounded-lg overflow-hidden border border-gray-200 hover:ring-2 hover:ring-green-500 transition-all"
-                        >
-                          <img
-                            src={reservation.voucher_url}
-                            alt="Comprobante"
-                            className="w-full h-full object-cover"
-                          />
-                        </button>
-                      ) : (
-                        <span className="text-sm text-gray-400">-</span>
-                      )}
+                      {renderComprobante(reservation)}
                     </td>
                     <td className="px-4 py-4 text-right">
-                      <div className="flex justify-end gap-2">
-                        {/* Only reservations the administrator confirmed can be paid or refused */}
-                        {reservation.status === ReservationStatus.CONFIRMED && (
-                          <>
-                        {reservation.payment_status === PaymentStatus.PENDING && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleMarkAsReceived(reservation)}
-                            isLoading={processingId === reservation.id}
-                          >
-                            Marcar Recibido
-                          </Button>
-                        )}
-                        {reservation.payment_status === PaymentStatus.VOUCHER_RECEIVED && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => handleConfirmPayment(reservation)}
-                            isLoading={processingId === reservation.id}
-                          >
-                            Confirmar
-                          </Button>
-                        )}
-                        {reservation.payment_status === PaymentStatus.VOUCHER_RECEIVED && (
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={() => openRejectModal(reservation.id, 'comprobante')}
-                            disabled={processingId === reservation.id}
-                          >
-                            Rechazar comprobante
-                          </Button>
-                        )}
-                        {reservation.payment_status === PaymentStatus.PENDING && (
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={() => openRejectModal(reservation.id, 'reservation')}
-                            disabled={processingId === reservation.id}
-                          >
-                            Rechazar
-                          </Button>
-                        )}
-                          </>
-                        )}
-                      </div>
+                      {renderActions(reservation)}
                     </td>
                   </tr>
                 ))
@@ -761,6 +822,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
             </tbody>
           </table>
         </div>
+        )}
 
         {/* Summary footer */}
         <div className="px-4 py-3 bg-gray-50 border-t border-gray-200 flex justify-between items-center">
