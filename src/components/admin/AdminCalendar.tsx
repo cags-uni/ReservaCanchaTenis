@@ -10,6 +10,9 @@ import {
   getDayName,
   getShortMonthName,
   formatHourTo12Hour,
+  formatHourRange12,
+  getTodayInLima,
+  getCurrentHourInLima,
   formatDateToDD_MM_AAAA,
   parseLocalDate
 } from '@/lib/dateUtils';
@@ -49,6 +52,43 @@ const STATUS_FILTERS = [
   { id: 'blocked', label: 'Bloqueado' },
   { id: 'completed', label: 'Completado' },
 ] as const;
+
+// ============================================
+// Statuses shown to the administrator
+// ============================================
+
+/**
+ * What the status filter and the colors go by. It is not the `status` column alone:
+ * a blocked hour is stored as a reservation with a `block_reason`, a paid one is
+ * `confirmed` with `payment_status = paid`, and a finished one is just in the past.
+ */
+type DisplayStatus =
+  | 'pending_confirmation'
+  | 'confirmed'
+  | 'paid'
+  | 'rejected'
+  | 'blocked'
+  | 'completed';
+
+/** A rejected payment also keeps its reason in `block_reason`, so it is not a block. */
+const isBlockedSlot = (r: Reservation): boolean => !!r.block_reason && r.status !== 'rejected';
+
+const hasEnded = (r: Reservation): boolean => {
+  const today = getTodayInLima();
+  return r.date < today || (r.date === today && r.start_hour + 1 <= getCurrentHourInLima());
+};
+
+const getDisplayStatus = (r: Reservation): DisplayStatus => {
+  if (isBlockedSlot(r)) return 'blocked';
+  if (r.status === 'rejected') return 'rejected';
+  if (r.status === 'pending_confirmation') return 'pending_confirmation';
+  if (hasEnded(r)) return 'completed';
+  return r.status === 'paid' || r.payment_status === 'paid' ? 'paid' : 'confirmed';
+};
+
+/** Hour first, then court, so the courts always come in the same order within an hour. */
+const byHourThenCourt = (a: Reservation, b: Reservation): number =>
+  a.start_hour - b.start_hour || a.court_id - b.court_id;
 
 // ============================================
 // Types
@@ -194,7 +234,7 @@ const AdminCalendar: React.FC = () => {
       }
 
       // Filter by status
-      if (selectedStatus !== 'all' && reservation.status !== selectedStatus) {
+      if (selectedStatus !== 'all' && getDisplayStatus(reservation) !== selectedStatus) {
         return;
       }
 
@@ -207,6 +247,10 @@ const AdminCalendar: React.FC = () => {
         events[reservation.date].push({ reservation, courtName });
       }
     });
+
+    Object.values(events).forEach((list) =>
+      list.sort((a, b) => byHourThenCourt(a.reservation, b.reservation))
+    );
 
     return events;
   }, [reservations, courts, currentDate, selectedCourt, selectedStatus]);
@@ -282,10 +326,8 @@ const AdminCalendar: React.FC = () => {
   };
 
   // Get status color
-  const getStatusColor = (status: string, blockReason: string | null) => {
-    if (blockReason) return STATUS_COLORS.blocked;
-    return STATUS_COLORS[status] || STATUS_COLORS.completed;
-  };
+  const getStatusColor = (reservation: Reservation) =>
+    STATUS_COLORS[getDisplayStatus(reservation)] || STATUS_COLORS.completed;
 
   // Day headers
   const dayHeaders = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
@@ -454,7 +496,7 @@ const AdminCalendar: React.FC = () => {
                 {/* Events */}
                 <div className="space-y-1">
                   {dayEvents.slice(0, 3).map((event) => {
-                    const color = getStatusColor(event.reservation.status, event.reservation.block_reason);
+                    const color = getStatusColor(event.reservation);
                     return (
                       <button
                         key={event.reservation.id}
@@ -471,7 +513,7 @@ const AdminCalendar: React.FC = () => {
                       >
                         <span className="font-medium">{event.courtName}</span>
                         <span className="ml-1 opacity-75">
-                          {formatHourTo12Hour(event.reservation.start_hour)}
+                          {formatHourRange12(event.reservation.start_hour)}
                         </span>
                       </button>
                     );
@@ -502,8 +544,8 @@ const AdminCalendar: React.FC = () => {
                 r => r.date === selectedDate &&
                      (selectedCourt === 0 || r.court_id === selectedCourt) &&
                      r.start_hour === hour &&
-                     (selectedStatus === 'all' || r.status === selectedStatus)
-              );
+                     (selectedStatus === 'all' || getDisplayStatus(r) === selectedStatus)
+              ).sort(byHourThenCourt);
 
               return (
                 <div
@@ -511,8 +553,8 @@ const AdminCalendar: React.FC = () => {
                   className="flex items-center gap-4 p-2 rounded-lg hover:bg-gray-50"
                   onClick={() => dayReservations.length === 0 && handleSlotClick(selectedDate, hour)}
                 >
-                  <span className="text-sm font-medium text-gray-600 w-20">
-                    {formatHourTo12Hour(hour)}
+                  <span className="text-sm font-medium text-gray-600 w-32 shrink-0">
+                    {formatHourRange12(hour)}
                   </span>
 
                   <div className="flex-1 space-y-1">
@@ -527,7 +569,7 @@ const AdminCalendar: React.FC = () => {
                     ) : (
                       dayReservations.map((reservation) => {
                         const courtName = courts.find(c => c.id === reservation.court_id)?.name || '';
-                        const color = getStatusColor(reservation.status, reservation.block_reason);
+                        const color = getStatusColor(reservation);
                         return (
                           <button
                             key={reservation.id}
@@ -545,7 +587,7 @@ const AdminCalendar: React.FC = () => {
                             </span>
                             {reservation.block_reason && (
                               <span className="text-xs ml-auto opacity-75">
-                                Bloqueado: {reservation.block_reason}
+                                {isBlockedSlot(reservation) ? 'Bloqueado' : 'Motivo'}: {reservation.block_reason}
                               </span>
                             )}
                           </button>
@@ -761,7 +803,9 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
         {/* Block reason */}
         {reservation.block_reason && (
           <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-            <p className="text-sm font-medium text-red-800">Motivo del bloqueo</p>
+            <p className="text-sm font-medium text-red-800">
+              {isBlockedSlot(reservation) ? 'Motivo del bloqueo' : 'Motivo del rechazo'}
+            </p>
             <p className="text-sm text-red-700">{reservation.block_reason}</p>
           </div>
         )}

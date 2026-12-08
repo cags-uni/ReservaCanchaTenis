@@ -2,6 +2,7 @@
 // Uses the wa.me API for generating WhatsApp links
 
 import { getCountry, splitInternationalPhone } from './phone';
+import { formatHourRange12 } from './dateUtils';
 
 // ============================================
 // Constants
@@ -421,18 +422,6 @@ ${details}
 // Helper Functions
 // ============================================
 
-/**
- * Hour slot as a 12-hour range: 14 -> "2:00 - 3:00 PM", 11 -> "11:00 AM - 12:00 PM"
- */
-function formatHourRange12(hour: number): string {
-  const start = hour % 12 || 12;
-  const end = (hour + 1) % 12 || 12;
-  const startPeriod = hour % 24 >= 12 ? 'PM' : 'AM';
-  const endPeriod = (hour + 1) % 24 >= 12 ? 'PM' : 'AM';
-  return startPeriod === endPeriod
-    ? `${start}:00 - ${end}:00 ${startPeriod}`
-    : `${start}:00 ${startPeriod} - ${end}:00 ${endPeriod}`;
-}
 /**
  * Format hour to 12-hour format
  */

@@ -67,7 +67,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(openedFromRecoveryLink);
 
   // Fetch user profile from database
-  const fetchUserProfile = useCallback(async (userId: string): Promise<UserProfile | null> => {
+  // The phone typed when registering is kept in the account metadata; the profile row may not
+  // have it, so it is used when the profile has none.
+  const fetchUserProfile = useCallback(async (
+    userId: string,
+    registeredPhone?: unknown
+  ): Promise<UserProfile | null> => {
     try {
       const { data, error: profileError } = await supabase
         .from('profiles')
@@ -80,7 +85,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return null;
       }
 
-      return data as unknown as UserProfile;
+      const profile = data as unknown as UserProfile;
+      const fallback = typeof registeredPhone === 'string' ? registeredPhone.trim() : '';
+      return !profile.phone && fallback ? { ...profile, phone: fallback } : profile;
     } catch (err) {
       console.error('Exception fetching user profile:', err);
       return null;
@@ -97,7 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         
         if (isMounted && currentSession?.user) {
           setSession(currentSession);
-          const profile = await fetchUserProfile(currentSession.user.id);
+          const profile = await fetchUserProfile(currentSession.user.id, currentSession.user.user_metadata?.phone);
           if (isMounted) {
             setUser(profile);
           }
@@ -120,13 +127,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (event === 'SIGNED_IN' && session?.user) {
           setSession(session);
-          const profile = await fetchUserProfile(session.user.id);
+          const profile = await fetchUserProfile(session.user.id, session.user.user_metadata?.phone);
           setUser(profile);
         } else if (event === 'PASSWORD_RECOVERY' && session?.user) {
           // The user came from the email link: signed in only to choose a new password
           setIsPasswordRecovery(true);
           setSession(session);
-          const profile = await fetchUserProfile(session.user.id);
+          const profile = await fetchUserProfile(session.user.id, session.user.user_metadata?.phone);
           setUser(profile);
         } else if (event === 'SIGNED_OUT') {
           setUser(null);
@@ -136,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setSession(session);
         } else if (event === 'INITIAL_SESSION' && session?.user) {
           setSession(session);
-          const profile = await fetchUserProfile(session.user.id);
+          const profile = await fetchUserProfile(session.user.id, session.user.user_metadata?.phone);
           setUser(profile);
         }
         
@@ -301,7 +308,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshProfile = async () => {
     const userId = session?.user?.id;
     if (!userId) return;
-    const profile = await fetchUserProfile(userId);
+    const profile = await fetchUserProfile(userId, session?.user?.user_metadata?.phone);
     if (profile) setUser(profile);
   };
 

@@ -208,9 +208,38 @@ describe('AdminCalendar', () => {
       const events = within(cell(15)).getAllByRole('button');
       expect(events).toHaveLength(2);
       expect(events[0]).toHaveTextContent('Cancha 1');
-      expect(events[0]).toHaveTextContent('10:00 AM');
+      expect(events[0]).toHaveTextContent('10:00 - 11:00 AM');
       expect(events[1]).toHaveTextContent('Cancha 2');
-      expect(events[1]).toHaveTextContent('2:00 PM');
+      expect(events[1]).toHaveTextContent('2:00 - 3:00 PM');
+    });
+
+    it('shows the whole hour range, also when it crosses noon', async () => {
+      await renderCalendar([makeReservation({ id: 'noon', start_hour: 11 })]);
+      expect(within(cell(15)).getByRole('button')).toHaveTextContent('11:00 AM - 12:00 PM');
+    });
+
+    it('lists the courts in order within each hour, whatever the order they came in', async () => {
+      await renderCalendar([
+        makeReservation({ id: 'c2-10', court_id: 2, start_hour: 10, customer_name: 'Ana Dos' }),
+        makeReservation({ id: 'c1-11', court_id: 1, start_hour: 11, customer_name: 'Beto Uno' }),
+        makeReservation({ id: 'c1-10', court_id: 1, start_hour: 10, customer_name: 'Carla Uno' }),
+        makeReservation({ id: 'c2-11', court_id: 2, start_hour: 11, customer_name: 'Dino Dos' }),
+      ]);
+
+      const labels = within(cell(15))
+        .getAllByRole('button')
+        .map((b) => b.textContent ?? '');
+      expect(labels[0]).toContain('Cancha 1');
+      expect(labels[0]).toContain('10:00 - 11:00 AM');
+      expect(labels[1]).toContain('Cancha 2');
+      expect(labels[1]).toContain('10:00 - 11:00 AM');
+      expect(labels[2]).toContain('Cancha 1');
+      expect(labels[2]).toContain('11:00 AM - 12:00 PM');
+
+      // Same order in the detail of the day
+      const names = ['Carla Uno', 'Ana Dos', 'Beto Uno', 'Dino Dos'];
+      const positions = names.map((n) => document.body.innerHTML.indexOf(n));
+      expect(positions).toEqual([...positions].sort((a, b) => a - b));
     });
 
     it('colors events by status', async () => {
@@ -289,13 +318,114 @@ describe('AdminCalendar', () => {
         'Completado',
       ]);
 
-      fireEvent.change(select, { target: { value: 'confirmed' } });
+      // María is confirmed and already paid
+      fireEvent.change(select, { target: { value: 'paid' } });
       const events = within(cell(15)).getAllByRole('button');
       expect(events).toHaveLength(1);
       expect(events[0]).toHaveTextContent('Cancha 2');
 
+      fireEvent.change(select, { target: { value: 'pending_confirmation' } });
+      expect(within(cell(15)).getAllByRole('button')).toHaveLength(1);
+      expect(within(cell(15)).getByRole('button')).toHaveTextContent('Cancha 1');
+
       fireEvent.change(select, { target: { value: 'all' } });
       expect(within(cell(15)).getAllByRole('button')).toHaveLength(2);
+    });
+
+    describe('every status of the filter finds its reservations', () => {
+      const confirmedUnpaid = makeReservation({
+        id: 'confirmed',
+        status: 'confirmed' as ReservationStatus,
+        start_hour: 16,
+        customer_name: 'Confirmado Cliente',
+      });
+      const paid = makeReservation({
+        id: 'paid',
+        status: 'confirmed' as ReservationStatus,
+        payment_status: 'paid' as PaymentStatus,
+        start_hour: 17,
+        customer_name: 'Pagado Cliente',
+      });
+      const rejected = makeReservation({
+        id: 'rejected',
+        status: 'rejected' as ReservationStatus,
+        start_hour: 18,
+        customer_name: 'Rechazado Cliente',
+      });
+      // A rejected payment keeps its reason in block_reason: it is rejected, not blocked
+      const rejectedPayment = makeReservation({
+        id: 'rejected-payment',
+        status: 'rejected' as ReservationStatus,
+        payment_status: 'rejected' as PaymentStatus,
+        block_reason: 'Comprobante ilegible',
+        start_hour: 19,
+        customer_name: 'Pago Rechazado',
+      });
+      const blocked = makeReservation({
+        id: 'blocked',
+        status: 'confirmed' as ReservationStatus,
+        block_reason: 'Mantenimiento',
+        start_hour: 20,
+        customer_name: 'BLOQUEADO',
+      });
+      const finished = makeReservation({
+        id: 'finished',
+        status: 'confirmed' as ReservationStatus,
+        payment_status: 'paid' as PaymentStatus,
+        date: '2026-06-10',
+        start_hour: 9,
+        customer_name: 'Ya Jugado',
+      });
+      const pending = makeReservation({ id: 'pending', start_hour: 15, customer_name: 'Pendiente Cliente' });
+      const all = [pending, confirmedUnpaid, paid, rejected, rejectedPayment, blocked, finished];
+
+      const eventsOf = (day: number) =>
+        within(cell(day))
+          .queryAllByRole('button')
+          .map((b) => b.textContent ?? '');
+
+      it.each([
+        ['pending_confirmation', 15, 1, '3:00 - 4:00 PM'],
+        ['confirmed', 15, 1, '4:00 - 5:00 PM'],
+        ['paid', 15, 1, '5:00 - 6:00 PM'],
+        ['rejected', 15, 2, '6:00 - 7:00 PM'],
+        ['blocked', 15, 1, '8:00 - 9:00 PM'],
+        ['completed', 10, 1, '9:00 - 10:00 AM'],
+      ])('"%s" on day %i', async (status, day, count, expectedText) => {
+        await renderCalendar(all);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: status } });
+        const events = eventsOf(day as number);
+        expect(events).toHaveLength(count as number);
+        expect(events.join(' ')).toContain(expectedText as string);
+      });
+
+      it('does not mix a rejected payment with the blocked hours', async () => {
+        await renderCalendar(all);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'blocked' } });
+        expect(screen.queryByText('Pago Rechazado')).not.toBeInTheDocument();
+        expect(screen.getByText('BLOQUEADO')).toBeInTheDocument();
+      });
+
+      it('does not list the finished reservation as confirmed or paid', async () => {
+        await renderCalendar(all);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'paid' } });
+        expect(eventsOf(10)).toHaveLength(0);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'confirmed' } });
+        expect(eventsOf(10)).toHaveLength(0);
+      });
+
+      it('also filters the detail of the selected day', async () => {
+        await renderCalendar(all);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'paid' } });
+        expect(screen.getByText('Pagado Cliente')).toBeInTheDocument();
+        expect(screen.queryByText('Confirmado Cliente')).not.toBeInTheDocument();
+        expect(screen.queryByText('Pendiente Cliente')).not.toBeInTheDocument();
+      });
+
+      it('colors the finished reservations gray', async () => {
+        await renderCalendar(all);
+        expect(within(cell(10)).getByRole('button')).toHaveClass('bg-gray-100');
+      });
     });
 
     it('also filters the selected day detail', async () => {
@@ -322,8 +452,9 @@ describe('AdminCalendar', () => {
     it('lists the hours from 7:00 AM to 9:00 PM', async () => {
       await renderCalendar([]);
       expect(screen.getAllByText('Disponible')).toHaveLength(15);
-      expect(screen.getByText('7:00 AM')).toBeInTheDocument();
-      expect(screen.getByText('9:00 PM')).toBeInTheDocument();
+      expect(screen.getByText('7:00 - 8:00 AM')).toBeInTheDocument();
+      expect(screen.getByText('11:00 AM - 12:00 PM')).toBeInTheDocument();
+      expect(screen.getByText('9:00 - 10:00 PM')).toBeInTheDocument();
     });
 
     it('shows who booked each hour and keeps free hours as "Disponible"', async () => {

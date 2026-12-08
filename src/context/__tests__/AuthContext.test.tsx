@@ -4,6 +4,7 @@ import { AuthProvider } from '../AuthContext';
 import useAuth from '../AuthContext';
 
 const mocks = vi.hoisted(() => ({
+  profile: { id: 'u1', role: 'client', full_name: 'Ana', phone: null as string | null },
   listener: null as null | ((event: string, session: unknown) => void | Promise<void>),
   resetPasswordForEmail: vi.fn(),
   updateUser: vi.fn(),
@@ -14,7 +15,7 @@ vi.mock('@/lib/supabase', () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          single: () => Promise.resolve({ data: { id: 'u1', role: 'client', full_name: 'Ana' }, error: null }),
+          single: () => Promise.resolve({ data: { ...mocks.profile }, error: null }),
         }),
       }),
     }),
@@ -48,6 +49,7 @@ const renderProvider = async () => {
 
 describe('AuthContext: forgot password', () => {
   beforeEach(() => {
+    mocks.profile = { id: 'u1', role: 'client', full_name: 'Ana', phone: null };
     mocks.resetPasswordForEmail.mockReset();
     mocks.updateUser.mockReset();
     mocks.resetPasswordForEmail.mockResolvedValue({ error: null });
@@ -131,5 +133,37 @@ describe('AuthContext: forgot password', () => {
       await mocks.listener?.('SIGNED_OUT', null);
     });
     expect(screen.getByTestId('recovery')).toHaveTextContent('false');
+  });
+});
+describe('AuthContext: phone of the user', () => {
+  beforeEach(() => {
+    mocks.profile = { id: 'u1', role: 'client', full_name: 'Ana', phone: null };
+  });
+  afterEach(cleanup);
+
+  const signIn = async (metadata: Record<string, unknown>) => {
+    await act(async () => {
+      await mocks.listener?.('SIGNED_IN', { user: { id: 'u1', user_metadata: metadata } });
+    });
+  };
+
+  it('uses the phone given when registering when the profile has none', async () => {
+    await renderProvider();
+    await signIn({ phone: '+51987654321' });
+    await waitFor(() => expect(auth.user?.phone).toBe('+51987654321'));
+  });
+
+  it('keeps the phone of the profile when it has one', async () => {
+    mocks.profile.phone = '+51911222333';
+    await renderProvider();
+    await signIn({ phone: '+51987654321' });
+    await waitFor(() => expect(auth.user?.phone).toBe('+51911222333'));
+  });
+
+  it('has no phone when neither the profile nor the registration has one', async () => {
+    await renderProvider();
+    await signIn({ phone: '  ' });
+    await waitFor(() => expect(auth.user).not.toBeNull());
+    expect(auth.user?.phone ?? null).toBeNull();
   });
 });
