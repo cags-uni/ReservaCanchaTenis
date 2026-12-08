@@ -53,7 +53,7 @@ const unknownColumns = (payload: Record<string, unknown>, known: Set<string>) =>
 
 describe('reservations columns read from the migrations', () => {
   it('finds the columns the app relies on', () => {
-    for (const column of ['court_id', 'date', 'start_hour', 'status', 'payment_status', 'price', 'customer_name', 'customer_phone', 'block_reason', 'user_id', 'created_by', 'rejection_reason']) {
+    for (const column of ['court_id', 'date', 'start_hour', 'status', 'payment_status', 'price', 'customer_name', 'customer_phone', 'block_reason', 'user_id', 'created_by', 'rejection_reason', 'confirmation_notified_at', 'payment_notified_at']) {
       expect(COLUMNS.has(column), column).toBe(true);
     }
   });

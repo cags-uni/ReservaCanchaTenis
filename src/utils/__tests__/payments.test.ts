@@ -16,9 +16,8 @@ describe('canUploadComprobante', () => {
     }
   });
 
-  it('is false once paid, refunded or cancelled', () => {
+  it('is false once paid or cancelled', () => {
     expect(canUploadComprobante(make(ReservationStatus.CONFIRMED, PaymentStatus.PAID))).toBe(false);
-    expect(canUploadComprobante(make(ReservationStatus.CONFIRMED, PaymentStatus.REFUNDED))).toBe(false);
     expect(canUploadComprobante(make(ReservationStatus.PAID, PaymentStatus.PAID))).toBe(false);
     expect(canUploadComprobante(make(ReservationStatus.REJECTED, PaymentStatus.PENDING))).toBe(false);
   });

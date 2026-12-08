@@ -6,7 +6,7 @@ import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Button, Modal, Card, Alert } from '@/components';
 import { Skeleton } from '@/components';
-import { confirmReservation, rejectReservation } from '@/api/reservation';
+import { confirmReservation, rejectReservation, markClientNotified } from '@/api/reservation';
 import type { Reservation } from '@/types';
 import WhatsAppButton from '@/components/common/WhatsAppButton';
 import { createConfirmedReservationsMessage } from '@/lib/whatsappUtils';
@@ -68,9 +68,6 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
   const [rejectIds, setRejectIds] = useState<string[]>([]);
   const [rejectReason, setRejectReason] = useState('');
   const [processingIds, setProcessingIds] = useState<string[]>([]);
-  // Requests confirmed from this screen. They leave the pending list, but stay on the client's
-  // card so the WhatsApp message covers every confirmed request, however they were confirmed.
-  const [confirmedHere, setConfirmedHere] = useState<Reservation[]>([]);
 
   const fetchPendingRequests = useCallback(async () => {
     setLoading(true);
@@ -79,7 +76,9 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
       const { data, error: fetchError } = await supabase
         .from('reservations')
         .select('*')
-        .eq('status', ReservationStatus.PENDING_CONFIRMATION)
+        // The requests waiting for the administrator, and the confirmed ones the client has not been
+        // told about yet: they stay until the administrator presses "Mensaje Enviado".
+        .or('status.eq.pending_confirmation,and(status.eq.confirmed,confirmation_notified_at.is.null)')
         .is('block_reason', null)
         .order('created_at', { ascending: true });
 
@@ -96,6 +95,12 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
     void fetchPendingRequests();
   }, [fetchPendingRequests]);
 
+  // Still waiting for the administrator
+  const pending = useMemo(
+    () => reservations.filter((r) => r.status === ReservationStatus.PENDING_CONFIRMATION),
+    [reservations]
+  );
+
   const groups = useMemo<ClientRequests[]>(() => {
     const term = searchTerm.trim().toLowerCase();
     const matchesFilters = (r: Reservation) => {
@@ -106,7 +111,7 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
       const matchesDate = !filterDate || r.date === filterDate;
       return matchesSearch && matchesDate;
     };
-    const matches = reservations.filter(matchesFilters);
+    const matches = pending.filter(matchesFilters);
 
     const byClient = new Map<string, ClientRequests>();
     const groupFor = (r: Reservation): ClientRequests => {
@@ -133,7 +138,9 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
       group.reservations.push(r);
       group.total += r.price;
     }
-    for (const r of confirmedHere.filter(matchesFilters)) {
+    for (const r of reservations.filter(
+      (x) => x.status === ReservationStatus.CONFIRMED && matchesFilters(x)
+    )) {
       groupFor(r).confirmed.push(r);
     }
 
@@ -144,7 +151,7 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
     });
     // Oldest request first
     return list.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-  }, [reservations, confirmedHere, searchTerm, filterDate]);
+  }, [pending, reservations, searchTerm, filterDate]);
 
   const isProcessing = (id: string) => processingIds.includes(id);
 
@@ -152,8 +159,7 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
   const processAll = async (
     ids: string[],
     action: (id: string) => Promise<{ success: boolean; error?: string }>,
-    failureText: string,
-    onSuccess?: (id: string) => void
+    failureText: string
   ) => {
     setProcessingIds((prev) => [...prev, ...ids]);
     setError(null);
@@ -163,7 +169,6 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
       try {
         const result = await action(id);
         if (!result.success) failures.push(result.error || failureText);
-        else onSuccess?.(id);
       } catch (err) {
         failures.push(err instanceof Error ? err.message : failureText);
       }
@@ -183,19 +188,17 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
   };
 
   const handleConfirm = (ids: string[]) =>
-    processAll(ids, (id) => confirmReservation(id), 'Error al confirmar la solicitud', (id) => {
-      const confirmed = reservations.find((r) => r.id === id);
-      if (!confirmed) return;
-      setConfirmedHere((prev) => [
-        ...prev.filter((r) => r.id !== id),
-        { ...confirmed, status: ReservationStatus.CONFIRMED },
-      ]);
-    });
+    processAll(ids, (id) => confirmReservation(id), 'Error al confirmar la solicitud');
 
-  /** Takes the confirmed requests of a client off the screen once the client was notified. */
-  const dismissConfirmed = (group: ClientRequests) => {
+  /** The administrator sent the WhatsApp message: the client's confirmed requests leave the list. */
+  const markSent = async (group: ClientRequests) => {
     const ids = group.confirmed.map((r) => r.id);
-    setConfirmedHere((prev) => prev.filter((r) => !ids.includes(r.id)));
+    setProcessingIds((prev) => [...prev, ...ids]);
+    setError(null);
+    const result = await markClientNotified(ids, 'confirmation');
+    await fetchPendingRequests(); // clears the error, so report afterwards
+    if (!result.success) setError(result.error || 'No se pudo marcar el mensaje como enviado');
+    setProcessingIds((prev) => prev.filter((id) => !ids.includes(id)));
   };
 
   const openRejectModal = (ids: string[]) => {
@@ -241,7 +244,7 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
           </p>
         </div>
         <span className="text-sm font-medium text-gray-600">
-          {reservations.length} {reservations.length === 1 ? 'solicitud' : 'solicitudes'}
+          {pending.length} {pending.length === 1 ? 'solicitud' : 'solicitudes'}
         </span>
       </div>
 
@@ -361,12 +364,16 @@ const PendingRequests: React.FC<PendingRequestsProps> = ({ onRefresh }) => {
                         </p>
                         <button
                           type="button"
-                          onClick={() => dismissConfirmed(group)}
-                          className="text-xs text-green-700 underline"
+                          onClick={() => void markSent(group)}
+                          disabled={group.confirmed.some((r) => isProcessing(r.id))}
+                          className="rounded-lg border border-green-300 bg-white px-2.5 py-1 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-50"
                         >
-                          Ocultar
+                          Mensaje Enviado
                         </button>
                       </div>
+                      <p className="text-xs text-green-700">
+                        Env&iacute;a el mensaje por WhatsApp y luego pulsa &laquo;Mensaje Enviado&raquo;.
+                      </p>
                       <ul className="mt-1 space-y-0.5 text-sm text-green-900">
                         {group.confirmed.map((r) => (
                           <li key={r.id}>

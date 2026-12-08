@@ -147,22 +147,16 @@ describe('AuthContext: phone of the user', () => {
     });
   };
 
-  it('uses the phone given when registering when the profile has none', async () => {
-    await renderProvider();
-    await signIn({ phone: '+51987654321' });
-    await waitFor(() => expect(auth.user?.phone).toBe('+51987654321'));
-  });
-
-  it('keeps the phone of the profile when it has one', async () => {
+  it('takes the phone from the profile', async () => {
     mocks.profile.phone = '+51911222333';
     await renderProvider();
-    await signIn({ phone: '+51987654321' });
+    await signIn({});
     await waitFor(() => expect(auth.user?.phone).toBe('+51911222333'));
   });
 
-  it('has no phone when neither the profile nor the registration has one', async () => {
+  it('does not borrow the phone kept in the account when the profile has none', async () => {
     await renderProvider();
-    await signIn({ phone: '  ' });
+    await signIn({ phone: '+51987654321' });
     await waitFor(() => expect(auth.user).not.toBeNull());
     expect(auth.user?.phone ?? null).toBeNull();
   });

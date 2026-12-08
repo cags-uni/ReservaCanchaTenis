@@ -21,7 +21,7 @@ import { useBlockedSlots } from '@/hooks';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
 import { Skeleton } from '@/components';
-import { blockSlot } from '@/api/reservation';
+import { blockSlot, confirmReservation, cancelReservationAsAdmin } from '@/api/reservation';
 import { createAuditLog, getCurrentAdminUser } from '@/api/auditLog';
 
 // ============================================
@@ -308,14 +308,15 @@ const AdminCalendar: React.FC = () => {
     }
   };
 
-  const handleStatusChange = async (reservationId: string, status: string, _reason?: string) => {
+  const handleStatusChange = async (reservationId: string, status: string, reason?: string) => {
     try {
-      const { error } = await supabase
-        .from('reservations')
-        .update({ status: status as ReservationStatus })
-        .eq('id', reservationId);
+      // Both go through the API, which records who did it and the reason in the audit log
+      const result =
+        status === 'rejected'
+          ? await cancelReservationAsAdmin(reservationId, reason ?? '')
+          : await confirmReservation(reservationId);
 
-      if (error) throw new Error(error.message);
+      if (!result.success) throw new Error(result.error || 'Error al cambiar estado');
 
       await fetchData();
       setIsDetailModalOpen(false);
@@ -714,6 +715,13 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
 
   if (!reservation) return null;
 
+  // A block is removed by unblocking it. A confirmed reservation that already finished cannot be
+  // cancelled; a request still pending always can, so old requests can be cleared.
+  const canCancel =
+    !isBlockedSlot(reservation) &&
+    (reservation.status === 'pending_confirmation' ||
+      (['confirmed', 'paid'].includes(reservation.status) && !hasEnded(reservation)));
+
   const statusConfig: Record<string, { label: string; className: string }> = {
     pending_confirmation: { label: 'Pendiente', className: 'bg-yellow-100 text-yellow-800' },
     confirmed: { label: 'Confirmada', className: 'bg-green-100 text-green-800' },
@@ -726,7 +734,6 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
     voucher_received: { label: 'Comprobante Recibido', className: 'bg-blue-100 text-blue-800' },
     paid: { label: 'Pagada', className: 'bg-green-100 text-green-800' },
     rejected: { label: 'Rechazada', className: 'bg-red-100 text-red-800' },
-    refunded: { label: 'Reembolsada', className: 'bg-gray-100 text-gray-800' },
   };
 
   const statusCfg = statusConfig[reservation.status] || { label: reservation.status, className: 'bg-gray-100' };
@@ -848,15 +855,15 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
           </>
         ) : (
           <>
+            {canCancel && (
+              <Button variant="danger" onClick={() => setShowCancelConfirm(true)}>
+                Cancelar
+              </Button>
+            )}
             {reservation.status === 'pending_confirmation' && (
-              <>
-                <Button variant="danger" onClick={() => setShowCancelConfirm(true)}>
-                  Cancelar
-                </Button>
-                <Button variant="primary" onClick={handleConfirm}>
-                  Confirmar
-                </Button>
-              </>
+              <Button variant="primary" onClick={handleConfirm}>
+                Confirmar
+              </Button>
             )}
           </>
         )}
@@ -868,6 +875,12 @@ const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
           <p className="text-sm font-medium text-yellow-800 mb-2">
             ¿Estás seguro de cancelar esta reserva?
           </p>
+          {reservation.payment_status === 'paid' && (
+            <p className="text-sm text-yellow-800 mb-2">
+              El pago de esta reserva ya fue confirmado. La aplicación no devuelve dinero: coordina la
+              devolución con el cliente.
+            </p>
+          )}
           <input
             type="text"
             className="input mb-2"

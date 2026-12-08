@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   confirmReservation: vi.fn(),
   rejectReservation: vi.fn(),
+  markClientNotified: vi.fn(),
   rows: [] as unknown[],
   fetchError: null as null | { message: string },
 }));
@@ -15,12 +16,13 @@ vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from, auth: { getSess
 vi.mock('@/api/reservation', () => ({
   confirmReservation: mocks.confirmReservation,
   rejectReservation: mocks.rejectReservation,
+  markClientNotified: mocks.markClientNotified,
 }));
 
 // Chainable, awaitable stand-in for a Supabase query
 const makeQuery = () => {
   const query: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'is', 'order']) query[m] = vi.fn(() => query);
+  for (const m of ['select', 'or', 'eq', 'is', 'order']) query[m] = vi.fn(() => query);
   query.then = (resolve: (value: unknown) => unknown) =>
     resolve(
       mocks.fetchError
@@ -87,6 +89,7 @@ describe('PendingRequests', () => {
     mocks.from.mockImplementation(() => query);
     mocks.confirmReservation.mockResolvedValue({ success: true });
     mocks.rejectReservation.mockResolvedValue({ success: true });
+    mocks.markClientNotified.mockResolvedValue({ success: true });
   });
   afterEach(cleanup);
 
@@ -96,7 +99,10 @@ describe('PendingRequests', () => {
       await screen.findByText('Ana Torres');
 
       expect(mocks.from).toHaveBeenCalledWith('reservations');
-      expect(query.eq).toHaveBeenCalledWith('status', 'pending_confirmation');
+      // Pending requests, plus the confirmed ones the client has not been told about
+      expect(query.or).toHaveBeenCalledWith(
+        'status.eq.pending_confirmation,and(status.eq.confirmed,confirmation_notified_at.is.null)'
+      );
       expect(query.is).toHaveBeenCalledWith('block_reason', null);
       expect(query.order).toHaveBeenCalledWith('created_at', { ascending: true });
       // Not filtered by payment: payment happens after the confirmation
@@ -287,6 +293,10 @@ describe('PendingRequests', () => {
   });
 
   describe('WhatsApp to the client', () => {
+    // J1 and J2 as the database returns them once the administrator confirmed them
+    const J1c = { ...J1, status: ReservationStatus.CONFIRMED };
+    const J2c = { ...J2, status: ReservationStatus.CONFIRMED };
+
     const whatsappHref = (name: string) =>
       (screen.getByRole('link', { name: new RegExp('WhatsApp a ' + name) }) as HTMLAnchorElement).href;
     const whatsappText = (name: string) =>
@@ -298,23 +308,36 @@ describe('PendingRequests', () => {
       expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
     });
 
+    it('shows the confirmed requests that were not announced yet, even right after loading the page', async () => {
+      mocks.rows = [J1c, J2c, A1];
+      renderPage();
+
+      await screen.findByText('2 reservas confirmadas');
+      const text = whatsappText('Juan');
+      expect(text).toContain('Tus reservas est\u00e1n confirmadas:');
+      expect(text).toContain('Hora: 10:00 - 11:00 AM');
+      expect(text).toContain('Hora: 6:00 - 7:00 PM');
+      // Ana's request is still pending: nothing to tell her yet
+      expect(screen.getAllByRole('link', { name: /WhatsApp/ })).toHaveLength(1);
+    });
+
     it('tells the client about every request confirmed one by one', async () => {
       renderPage();
       await screen.findByText('Ana Torres');
 
-      mocks.rows = [J2, A1];
+      mocks.rows = [J1c, J2, A1];
       fireEvent.click(screen.getByRole('button', { name: /^Confirmar Cancha 1 2026-06-17 10:00/ }));
       await screen.findByText('Reserva confirmada');
-      expect(whatsappText('Juan')).toContain('Tu reserva está confirmada:');
+      expect(whatsappText('Juan')).toContain('Tu reserva est\u00e1 confirmada:');
       expect(whatsappText('Juan')).toContain('Hora: 10:00 - 11:00 AM');
       expect(whatsappText('Juan')).not.toContain('6:00 - 7:00 PM');
 
-      mocks.rows = [A1];
+      mocks.rows = [J1c, J2c, A1];
       fireEvent.click(screen.getByRole('button', { name: /^Confirmar Cancha 2 2026-06-17 18:00/ }));
       await screen.findByText('2 reservas confirmadas');
 
       const text = whatsappText('Juan');
-      expect(text).toContain('Tus reservas están confirmadas:');
+      expect(text).toContain('Tus reservas est\u00e1n confirmadas:');
       expect(text).toContain('Cancha: Cancha 1');
       expect(text).toContain('Hora: 10:00 - 11:00 AM');
       expect(text).toContain('Cancha: Cancha 2');
@@ -326,23 +349,19 @@ describe('PendingRequests', () => {
       renderPage();
       await screen.findByText('Ana Torres');
 
-      mocks.rows = [A1];
+      mocks.rows = [J1c, J2c, A1];
       fireEvent.click(screen.getByRole('button', { name: 'Confirmar todas (2)' }));
       await screen.findByText('2 reservas confirmadas');
 
       const text = whatsappText('Juan');
       expect(text).toContain('Hora: 10:00 - 11:00 AM');
       expect(text).toContain('Hora: 6:00 - 7:00 PM');
-      // Ana's request is still pending: nothing to tell her yet
       expect(screen.getAllByRole('link', { name: /WhatsApp/ })).toHaveLength(1);
     });
 
     it('leaves out the requests that are still pending', async () => {
+      mocks.rows = [J1c, J2, A1];
       renderPage();
-      await screen.findByText('Ana Torres');
-
-      mocks.rows = [J2, A1];
-      fireEvent.click(screen.getByRole('button', { name: /^Confirmar Cancha 1 2026-06-17 10:00/ }));
       await screen.findByText('Reserva confirmada');
 
       // J2 (6:00 PM) is still waiting for the administrator
@@ -359,17 +378,46 @@ describe('PendingRequests', () => {
       expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
     });
 
-    it('lets the administrator hide the confirmed requests of a client', async () => {
+    it('keeps the requests after opening WhatsApp, until the administrator says the message was sent', async () => {
+      mocks.rows = [J1c, J2c, A1];
       renderPage();
-      await screen.findByText('Ana Torres');
-
-      mocks.rows = [A1];
-      fireEvent.click(screen.getByRole('button', { name: 'Confirmar todas (2)' }));
       await screen.findByText('2 reservas confirmadas');
-      fireEvent.click(screen.getByRole('button', { name: 'Ocultar' }));
 
-      expect(screen.queryByText('2 reservas confirmadas')).not.toBeInTheDocument();
-      expect(screen.queryByText('Juan Pérez')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('link', { name: /WhatsApp a Juan/ }));
+      expect(mocks.markClientNotified).not.toHaveBeenCalled();
+      expect(screen.getByText('2 reservas confirmadas')).toBeInTheDocument();
+    });
+
+    it('calls the button "Mensaje Enviado" and records the confirmation of that client only', async () => {
+      mocks.rows = [J1c, J2c, A1];
+      renderPage();
+      await screen.findByText('2 reservas confirmadas');
+      expect(screen.queryByRole('button', { name: 'Ocultar' })).not.toBeInTheDocument();
+
+      mocks.rows = [A1]; // after saving, the database no longer returns them
+      fireEvent.click(screen.getByRole('button', { name: 'Mensaje Enviado' }));
+
+      await waitFor(() => expect(mocks.markClientNotified).toHaveBeenCalledWith(['j1', 'j2'], 'confirmation'));
+      await waitFor(() => expect(screen.queryByText('2 reservas confirmadas')).not.toBeInTheDocument());
+      expect(screen.queryByText('Juan P\u00e9rez')).not.toBeInTheDocument();
+    });
+
+    it('keeps the requests and says why when it could not be recorded', async () => {
+      mocks.markClientNotified.mockResolvedValue({ success: false, error: 'Sin permiso.' });
+      mocks.rows = [J1c, J2c, A1];
+      renderPage();
+      await screen.findByText('2 reservas confirmadas');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mensaje Enviado' }));
+      expect(await screen.findByText('Sin permiso.')).toBeInTheDocument();
+      expect(screen.getByText('2 reservas confirmadas')).toBeInTheDocument();
+    });
+
+    it('does not count the confirmed requests as pending', async () => {
+      mocks.rows = [J1c, J2c, A1];
+      renderPage();
+      await screen.findByText('2 reservas confirmadas');
+      expect(screen.getByText('1 solicitud')).toBeInTheDocument();
     });
   });
 

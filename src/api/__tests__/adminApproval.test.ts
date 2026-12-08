@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Type definitions for the tests
 type ReservationStatus = 'pending_confirmation' | 'confirmed' | 'rejected' | 'paid';
-type PaymentStatus = 'pending' | 'voucher_received' | 'paid' | 'rejected' | 'refunded';
+type PaymentStatus = 'pending' | 'voucher_received' | 'paid' | 'rejected';
 
 interface AuditLogData {
   reservationId: string;

@@ -49,9 +49,7 @@ export { default as PendingRequests } from './admin/PendingRequests';
 export { default as AdminCalendar } from './admin/AdminCalendar';
 export { default as PaymentManagement } from './admin/PaymentManagement';
 export { default as AuditLogViewer } from './admin/AuditLogViewer';
-export { default as ReservationDetailModal } from './admin/ReservationDetailModal';
 export { default as BlockSlotModal } from './admin/BlockSlotModal';
-export { default as CancelReservationModal } from './admin/CancelReservationModal';
 
 // Settings components
 export { default as SettingsPanel } from './settings/SettingsPanel';

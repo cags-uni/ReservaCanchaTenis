@@ -2,343 +2,393 @@
 
 ## Overview
 
-This document describes the technical design for a PWA reservation system for a tennis club. The system enables clients to reserve tennis courts and allows administrators to manage reservations, pricing, and payments. Key features include real-time availability checking, WhatsApp notification integration, payment voucher upload, and a complete administrative dashboard.
+This document describes the technical design of the reservation PWA of Club de Tenis Leoncio Prado. Clients book one or several one-hour blocks of the two courts in a single request, the administrator confirms the request, and the client then pays by uploading one or more comprobantes (payment receipts). The administrator panel covers a consolidated calendar, the "Reservas por Confirmar" list, payments, audit log and settings. WhatsApp messages are prepared in the app and opened with `wa.me` links; nothing is sent automatically.
+
+It reflects the system as built. Requirement numbers refer to `requirements.md`.
 
 ## Architecture
 
-### Stack Tecnológico
-- **Frontend Framework**: Vite + React 18 with TypeScript 5
-- **Styling**: Tailwind CSS 3.4 for responsive design
-- **PWA Support**: Serwist for Service Worker and manifest management
-- **Backend**: Supabase (PostgreSQL 15, Authentication, Storage)
-- **Time Zone**: America/Lima
-- **Language**: Spanish (UI and content)
+### Stack
+- **Frontend**: Vite + React 18 + TypeScript 5, Tailwind CSS 3.4
+- **PWA**: Serwist (service worker, manifest, icons generated from the club logo)
+- **Backend**: Supabase (PostgreSQL 15, Auth, Storage). No server code of our own: business rules live in the frontend, integrity in constraints, RLS policies and `SECURITY DEFINER` SQL functions.
+- **Hosting**: Vercel, deployed from GitHub `main`
+- **Time zone / language**: America/Lima, Spanish UI
 
-### System Architecture
+### System architecture
 
 ```mermaid
 graph TD
-    Client[PWA Client] -->|HTTPS| Supabase[Supabase Backend]
-    Supabase -->|PostgreSQL| DB[(PostgreSQL Database)]
-    Supabase -->|Auth| Auth[Authentication]
-    Supabase -->|Storage| Storage[Object Storage]
-    Client -->|WhatsApp API| WhatsApp[WhatsApp Notifications]
-    
-    subgraph PWA Features
-        Client -->|Service Worker| SW[Serwist SW]
-        SW -->|Offline Support| Cache[Cache API]
+    Client[PWA Client on Vercel] -->|HTTPS| Supabase[Supabase]
+    Supabase --> DB[(PostgreSQL + RLS)]
+    Supabase --> Auth[Auth]
+    Supabase --> Storage[Storage: comprobantes, avatars]
+    Client -->|wa.me links, opened by the admin| WhatsApp[WhatsApp app]
+    Auth -->|recovery email with link| Mail[User mailbox]
+    Mail -->|/restablecer-contrasena| Client
+    subgraph PWA
+        Client --> SW[Serwist service worker]
     end
 ```
 
+## Main flows
+
+### Reservation and payment (Req. 5-8, 10, 15)
+
+```mermaid
+flowchart TD
+    A[Client picks blocks in the calendar] --> B[Summary: name and WhatsApp, default from profile]
+    B --> C[One reservation per block: pending_confirmation]
+    C --> D[Admin: Reservas por Confirmar]
+    D -->|reject with reason| R[rejected: block is free again]
+    D -->|confirm| E[confirmed, payment pending]
+    E --> F[Admin sends WhatsApp: your reservation is confirmed]
+    E --> G[Client uploads comprobante in Mis reservas: voucher_received]
+    G --> H[Admin: Pagos]
+    H -->|reject comprobante with reason| E
+    H -->|confirm payment| I[payment paid]
+    I --> J[Admin sends WhatsApp: thanks for your payment]
+```
+
+A reservation is `confirmed` with `payment_status = paid` when the payment is accepted; the `paid` value of `reservation_status` exists but the confirmation flow does not use it. A longer version of this diagram is in `docs/flujo-reserva.md`.
+
+### Forgot password (Req. 27)
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant F as /recuperar-contrasena
+    participant S as Supabase Auth
+    participant R as /restablecer-contrasena
+    U->>F: email
+    F->>S: resetPasswordForEmail(email, redirectTo)
+    F-->>U: "If the email has an account, we sent a link"
+    S-->>U: email with one-use link
+    U->>R: opens the link
+    R->>S: session from the link (event PASSWORD_RECOVERY)
+    Note over R: isPasswordRecovery = true
+    U->>R: new password twice
+    R->>S: updateUser({ password })
+    R-->>U: success, session kept, go to / or /admin
+```
+
+`AuthContext` sets `isPasswordRecovery` from the `PASSWORD_RECOVERY` event, or from `type=recovery` read from the URL when the module loads (the Supabase client strips the tokens right after). The reset page only shows the form when `isPasswordRecovery` and a session exist; otherwise it waits 8 seconds for the link session and then shows "Enlace no válido". A normal signed-in session therefore cannot use that page to skip the "current password" check of "Cambiar contraseña".
+
 ## Components and Interfaces
 
-### Frontend Component Structure
+### Frontend structure
 
 ```
 src/
 ├── components/
-│   ├── common/
-│   │   ├── Button.tsx          # Reusable button component
-│   │   ├── Card.tsx            # Card container component
-│   │   ├── Modal.tsx           # Modal dialog component
-│   │   ├── Spinner.tsx         # Loading spinner
-│   │   └── Alert.tsx           # Alert notification component
-│   ├── calendar/
-│   │   ├── CalendarView.tsx    # Calendar date picker
-│   │   ├── CourtSelector.tsx   # Court selection between both courts
-│   │   ├── TimeSlot.tsx        # Individual time slot display
-│   │   └── BlockedSlot.tsx     # Blocked time slot with reason
-│   ├── reservation/
-│   │   ├── ReservationForm.tsx # Reservation creation form
-│   │   ├── ReservationSummary.tsx  # Reservation review component
-│   │   └── PaymentSection.tsx  # Payment instructions and upload
-│   ├── admin/
-│   │   ├── AdminDashboard.tsx  # Admin main dashboard
-│   │   ├── PendingRequests.tsx # Pending reservation approvals
-│   │   ├── AdminCalendar.tsx   # Consolidated calendar view
-│   │   ├── PaymentManagement.tsx   # Payment status management
-│   │   └── AuditLogViewer.tsx  # Audit log viewer component
-│   └── settings/
-│       ├── SettingsPanel.tsx   # General settings interface
-│       ├── FareRangesManager.tsx   # Fare range configuration
-│       └── ContactConfig.tsx   # Contact information setup
-├── hooks/
-│   ├── useAuth.ts              # Authentication hook
-│   ├── useReservations.ts      # Reservation data management
-│   ├── useCourts.ts            # Court data management
-│   ├── useFareRanges.ts        # Fare range data management
-│   └── useSettings.ts          # Settings data management
-├── lib/
-│   ├── supabase.ts             # Supabase client configuration
-│   ├── dateUtils.ts            # Date manipulation utilities
-│   ├── currencyUtils.ts        # Currency formatting utilities
-│   └── whatsappUtils.ts        # WhatsApp link generation
-├── pages/
-│   ├── HomePage.tsx            # Landing page
-│   ├── CalendarPage.tsx        # Main reservation calendar
-│   ├── MyReservationsPage.tsx  # User's reservation history
-│   ├── AdminPage.tsx           # Admin dashboard page
-│   └── SettingsPage.tsx        # Settings page
-├── App.tsx                     # Main app component
-├── main.tsx                    # App entry point
-└── serwist-config.ts           # Serwist PWA configuration
+│   ├── common/        Button, Card, Modal, Alert, Spinner, Skeleton*, Toast*, EmptyState,
+│   │                  ErrorBoundary, ProtectedRoute, PhoneField, WhatsAppButton, ClubLogo,
+│   │                  Avatar, AvatarModal, ChangePasswordModal, ComprobanteGallery, ...
+│   ├── layout/        TopBar (logo, club name, user menu: photo, change password, sign out)
+│   ├── calendar/      CalendarView, CourtSelector, MonthCalendar, TimeSlot, BlockedSlot
+│   ├── reservation/   ReservationSummary, PaymentSection, UploadComprobanteModal
+│   ├── admin/         AdminDashboard, AdminCalendar, PendingRequests (Reservas por Confirmar),
+│   │                  PaymentManagement, ClientMessageModal,
+│   │                  DirectReservationModal, BlockSlotModal, AuditLogViewer
+│   └── settings/      SettingsPanel, FareRangesManager, ContactConfig
+├── context/           AuthContext, SettingsContext, OfflineContext, ToastContext
+├── hooks/             useBookingSelection, useOccupiedSlots, useBlockedSlots, usePendingCount,
+│                      useMediaQuery, useUserReservations, useAdminReservations, useFareRanges, ...
+├── lib/               supabase, dateUtils, phone, whatsappUtils, currencyUtils, club, payments, ...
+├── api/               reservation, comprobantes, avatar, auditLog, settings
+├── utils/             databaseErrors, networkErrors, errorLogging, pricing, validation
+├── pages/             CalendarPage (home), ReservationPage (summary), MyReservationsPage,
+│                      LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage,
+│                      AdminPage, SettingsPage
+├── routes.tsx         route table (lazy pages, ProtectedRoute)
+└── serwist-config.ts
 ```
 
-### Backend Interfaces
+### Routes
 
-The system uses Supabase's auto-generated REST API and Row Level Security policies. No custom server-side code is required; all business logic resides in the frontend with database constraints enforcing data integrity.
+| Path | Page | Access |
+|------|------|--------|
+| `/` | CalendarPage | public |
+| `/reservation` | ReservationPage (summary) | signed in |
+| `/my-reservations` | MyReservationsPage | signed in |
+| `/login`, `/register`, `/recuperar-contrasena` | auth pages | only when signed out |
+| `/restablecer-contrasena` | ResetPasswordPage | link session (recovery mode) |
+| `/admin`, `/admin/pending`, `/admin/calendar`, `/admin/payments`, `/admin/audit`, `/admin/settings` | AdminPage and children | administrator |
+
+### Backend interfaces
+
+Tables are read and written through the Supabase REST API under RLS. The operations that must not be done with plain table access are SQL functions:
+
+| Function | Purpose | Called by |
+|----------|---------|-----------|
+| `is_admin()` | role check used by RLS policies (avoids recursion on `profiles`) | policies |
+| `get_occupied_slots(p_from, p_to)` | occupied blocks without personal data | public calendar |
+| `is_slot_available(court, date, hour)` | availability check that sees every reservation | booking |
+| `cancel_own_reservation(id, reason)` | a client cancels their own reservation | Mis reservas |
+| `register_payment_voucher(path, reservation_ids, note)` | registers a comprobante for own, confirmed, unpaid reservations and sets `voucher_received` | Mis reservas |
+
+Administrator operations in `src/api/reservation.ts` go through the table under RLS and write the audit log: `confirmReservation` and `rejectReservation` (only while pending), `cancelReservationAsAdmin` (pending, confirmed or paid, never a block; saves the reason and logs `CANCELLED`), `confirmPayment`, `rejectComprobante`, `rejectPayment`, and `markClientNotified(ids, 'confirmation' | 'payment')`, which stores the date the client was told.
+
+Storage buckets: `comprobantes` (private, images, 5 MB, one folder per user; read by owner and admin) and `avatars` (public read, 2 MB, write by owner).
 
 ## Data Models
 
-### Database Schema
+### Database schema (cumulative result of migrations 0000-0009)
 
 ```sql
--- Enums
 CREATE TYPE reservation_status AS ENUM ('pending_confirmation', 'confirmed', 'rejected', 'paid');
-CREATE TYPE payment_status AS ENUM ('pending', 'voucher_received', 'paid', 'rejected', 'refunded');
+CREATE TYPE payment_status AS ENUM ('pending', 'voucher_received', 'paid', 'rejected', 'refunded'); -- 'refunded' is not used by the app
 CREATE TYPE user_role AS ENUM ('client', 'administrator');
 
--- Courts Table
-CREATE TABLE courts (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(50) NOT NULL UNIQUE,
-  is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+CREATE TABLE courts (id SERIAL PRIMARY KEY, name VARCHAR(50) UNIQUE NOT NULL,
+                     is_active BOOLEAN DEFAULT true, created_at TIMESTAMPTZ DEFAULT NOW());
 
--- User Profiles Table
 CREATE TABLE profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   full_name VARCHAR(100) NOT NULL,
   role user_role DEFAULT 'client',
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  phone VARCHAR(20),                    -- filled at sign-up by handle_new_user (migration 08)
+  avatar_url TEXT,                      -- migration 07
+  created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Fare Ranges Table (hourly pricing)
-CREATE TABLE fare_ranges (
-  id SERIAL PRIMARY KEY,
-  start_hour INTEGER NOT NULL,
-  end_hour INTEGER NOT NULL,
-  price DECIMAL(10, 2) NOT NULL,
-  is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+CREATE TABLE fare_ranges (id SERIAL PRIMARY KEY, start_hour INT NOT NULL, end_hour INT NOT NULL,
+                          price DECIMAL(10,2) NOT NULL, is_active BOOLEAN DEFAULT true,
+                          created_at TIMESTAMPTZ DEFAULT NOW());
 
--- Settings Table
-CREATE TABLE settings (
-  id SERIAL PRIMARY KEY,
-  key VARCHAR(50) NOT NULL UNIQUE,
-  value TEXT,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+CREATE TABLE settings (id SERIAL PRIMARY KEY, key VARCHAR(50) UNIQUE NOT NULL, value TEXT,
+                       created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW());
 
--- Reservations Table
 CREATE TABLE reservations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  court_id INTEGER NOT NULL REFERENCES courts(id),
+  court_id INT NOT NULL REFERENCES courts(id),
   user_id UUID REFERENCES profiles(id) ON DELETE SET NULL,
   date DATE NOT NULL,
-  start_hour INTEGER NOT NULL CHECK (start_hour >= 7 AND start_hour <= 21),
+  start_hour INT NOT NULL CHECK (start_hour BETWEEN 7 AND 21),
   status reservation_status DEFAULT 'pending_confirmation',
   payment_status payment_status DEFAULT 'pending',
-  price DECIMAL(10, 2) NOT NULL,
+  price DECIMAL(10,2) NOT NULL,
   customer_name VARCHAR(100),
-  customer_phone VARCHAR(20),
-  voucher_url TEXT,
-  block_reason TEXT,
+  customer_phone VARCHAR(20),           -- international format, e.g. +51987654321
+  voucher_url TEXT,                     -- legacy; comprobantes now live in payment_vouchers
+  block_reason TEXT,                    -- block reason, or the reason of a rejected payment
+  rejection_reason TEXT,
+  confirmation_notified_at TIMESTAMPTZ, -- admin told the client the reservation was confirmed (migration 09)
+  payment_notified_at TIMESTAMPTZ,      -- admin thanked the client for the payment (migration 09)
   created_by UUID REFERENCES profiles(id),
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  updated_by UUID REFERENCES profiles(id),
+  created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Audit Log Table
+-- Only one active reservation per block (migration 04)
+CREATE UNIQUE INDEX unique_active_reservation
+  ON reservations (court_id, date, start_hour) WHERE status <> 'rejected';
+
+-- Comprobantes: one file can cover several reservations (migration 07)
+CREATE TABLE payment_vouchers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  file_path TEXT NOT NULL UNIQUE,       -- path inside the "comprobantes" bucket
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE payment_voucher_reservations (
+  voucher_id UUID NOT NULL REFERENCES payment_vouchers(id) ON DELETE CASCADE,
+  reservation_id UUID NOT NULL REFERENCES reservations(id) ON DELETE CASCADE,
+  PRIMARY KEY (voucher_id, reservation_id)
+);
+
 CREATE TABLE reservation_audit_log (
   id SERIAL PRIMARY KEY,
   reservation_id UUID REFERENCES reservations(id) ON DELETE CASCADE,
   user_id UUID REFERENCES profiles(id),
-  action VARCHAR(50) NOT NULL,
-  old_value JSONB,
-  new_value JSONB,
-  reason TEXT,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  action VARCHAR(50) NOT NULL,          -- CREATED, STATUS_CHANGED, PAYMENT_STATUS_CHANGED, BLOCKED, ...
+  old_value JSONB, new_value JSONB, reason TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
-
--- Indexes for Performance
-CREATE INDEX idx_reservations_date_court ON reservations(date, court_id);
-CREATE INDEX idx_reservations_user ON reservations(user_id);
-CREATE INDEX idx_fare_ranges_active ON fare_ranges(is_active);
 ```
 
-### TypeScript Interfaces
+Row Level Security is enabled on every table. Clients read their own reservations and comprobantes; administrators read and write everything; the public reads only the club contact settings and the anonymous `get_occupied_slots` result. The client UPDATE policy on `reservations` was removed (migration 07): clients change their reservations only through the functions above.
+
+There is no `customer_email` column: the app never asks for an email in a reservation.
+
+### TypeScript interfaces (excerpt)
 
 ```typescript
-// Enums
-export enum ReservationStatus {
-  PENDING_CONFIRMATION = 'pending_confirmation',
-  CONFIRMED = 'confirmed',
-  REJECTED = 'rejected',
-  PAID = 'paid'
-}
+export enum ReservationStatus { PENDING_CONFIRMATION = 'pending_confirmation', CONFIRMED = 'confirmed', REJECTED = 'rejected', PAID = 'paid' }
+export enum PaymentStatus { PENDING = 'pending', VOUCHER_RECEIVED = 'voucher_received', PAID = 'paid', REJECTED = 'rejected' }
 
-export enum PaymentStatus {
-  PENDING = 'pending',
-  VOUCHER_RECEIVED = 'voucher_received',
-  PAID = 'paid',
-  REJECTED = 'rejected',
-  REFUNDED = 'refunded'
-}
-
-export enum UserRole {
-  CLIENT = 'client',
-  ADMINISTRATOR = 'administrator'
-}
-
-// Data Interfaces
-export interface Court {
-  id: number;
-  name: string;
-  is_active: boolean;
-  created_at: string;
-}
-
-export interface FareRange {
-  id: number;
-  start_hour: number;
-  end_hour: number;
-  price: number;
-  is_active: boolean;
-  created_at: string;
-}
+export interface UserProfile { id: string; full_name: string; role: UserRole; phone?: string | null; avatar_url?: string | null; created_at: string; updated_at: string }
 
 export interface Reservation {
-  id: string;
-  court_id: number;
-  user_id: string | null;
-  date: string;
-  start_hour: number;
-  status: ReservationStatus;
-  payment_status: PaymentStatus;
-  price: number;
-  customer_name: string;
-  customer_phone: string;
-  voucher_url: string | null;
-  block_reason: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface TimeSlot {
-  hour: number;
-  available: boolean;
-  reservation?: Reservation;
+  id: string; court_id: number; user_id: string | null; date: string; start_hour: number;
+  status: ReservationStatus; payment_status: PaymentStatus; price: number;
+  customer_name: string; customer_phone: string; voucher_url: string | null;
+  block_reason: string | null; rejection_reason?: string | null;
+  created_by: string | null; created_at: string; updated_at: string;
 }
 ```
 
-## Error Handling
+### Displayed status of a reservation (Req. 3, 9)
 
-### Error Categories
+The administrator calendar, its filter and its colors use one derived value, computed by `getDisplayStatus` in `AdminCalendar.tsx`:
 
-1. **Validation Errors**: Invalid form inputs, missing required fields, out-of-range values
-2. **Database Errors**: Constraint violations, foreign key errors, unique constraint violations
-3. **Authentication Errors**: Invalid session, unauthorized access, expired tokens
-4. **Network Errors**: Offline state, timeout, server unavailable
-5. **Business Rule Violations**: Double booking, invalid state transitions, pricing errors
+| Order | Condition | Displayed status | Color |
+|-------|-----------|------------------|-------|
+| 1 | `block_reason` set and `status <> rejected` | blocked | red |
+| 2 | `status = rejected` | rejected | red |
+| 3 | `status = pending_confirmation` | pending | yellow |
+| 4 | confirmed or paid and the block already ended (Lima date and hour) | completed | gray |
+| 5 | `status = paid` or `payment_status = paid` | paid | green |
+| 6 | otherwise (confirmed) | confirmed | green |
 
-### Error Handling Strategy
+The first matching row wins, so each reservation has exactly one displayed status and the filter never lists it twice.
 
-```typescript
-// Error classification
-type AppError = 
-  | { type: 'validation'; field: string; message: string }
-  | { type: 'database'; code: string; message: string }
-  | { type: 'auth'; message: string }
-  | { type: 'network'; message: string }
-  | { type: 'business'; message: string };
+## Screens
 
-// Global error handler
-function handleError(error: AppError): void {
-  switch (error.type) {
-    case 'validation':
-      showFieldError(error.field, error.message);
-      break;
-    case 'database':
-      showAlert('error', 'Error de base de datos: ' + error.message);
-      break;
-    case 'auth':
-      redirectToLogin();
-      break;
-    case 'network':
-      showOfflineWarning();
-      break;
-    case 'business':
-      showAlert('error', error.message);
-      break;
-  }
-}
-```
+### Client
+- **Calendar (`/`)**: month navigation with a month popover (`MonthCalendar`), court filter, one-hour blocks shown as ranges, multi-block selection kept in `sessionStorage` (`useBookingSelection`), link to "Mis reservas" when signed in.
+- **Summary (`/reservation`)**: list of selected blocks with total. Name and WhatsApp come from the profile (`profiles.phone`, filled at sign-up by migration 08). The phone uses `PhoneField` (country code, Peru default) and is stored as `+<dial><number>`. One reservation per block; blocks taken meanwhile are reported.
+- **Mis reservas**: upcoming and past reservations, payment instructions for confirmed unpaid ones, comprobante upload (`UploadComprobanteModal`, one file for one or several reservations), cancel with reason.
 
-### Database Constraint Handling
+### Administrator
+- **Reservas por Confirmar (`PendingRequests`)**: pending reservations without block rows, grouped by client (key: `user_id`, or phone and name). Confirm or reject one block or all of a client. One query returns the pending requests and the confirmed ones whose `confirmation_notified_at` is empty. A confirmed request moves from the pending list to a green "confirmed" box inside the same client card. The WhatsApp button appears only when that box has items and builds the message with all of them. Opening WhatsApp changes nothing; "Mensaje Enviado" calls `markClientNotified` for that client's confirmed requests and reloads the list. The box therefore survives reloads and other devices.
+- **Pagos (`PaymentManagement`)**: confirmed reservations (not pending, not blocks; rejected payments stay), default range -30/+60 days plus every comprobante waiting for review. Statistics, filters, actions (mark received, confirm, reject comprobante, reject reservation). Below 768 px (`useMediaQuery('(max-width: 767px)')`) it renders one card per payment instead of the table; both layouts share `renderActions`, `renderComprobante` and the "Escribir al cliente" button. A "Pagos confirmados" panel, fed by its own query (paid, not cancelled, `payment_notified_at` empty, not a block; no date range), shows one thank-you WhatsApp button per client until "Mensaje Enviado" is pressed. `ClientMessageModal` writes about a payment: template select (unpaid, rejected, partial, own text), editable text, checklist of the client's reservations, live preview, `WhatsAppButton`. CSV export writes the hour as a range.
+- **Calendar (`AdminCalendar`)**: monthly grid, up to three events per day, day detail from 07:00 to 22:00; filters by court and displayed status apply to both; events and rows are sorted with `byHourThenCourt`; hours are shown as ranges (`formatHourRange12`).
+- **Cancelling**: in the calendar detail, "Cancelar" appears for pending reservations and for confirmed or paid ones that have not finished (`canCancel`); it asks for a reason, warns when the payment was already confirmed (the app does not refund), and calls `cancelReservationAsAdmin`. The client sees the reason in "Mis reservas".
+- **Account**: `ChangePasswordModal` (checks the current password with `signInWithPassword`, then `updateUser`), `AvatarModal`, both in `TopBar` and in the admin header.
 
-- **Unique constraint violations**: Display user-friendly message about duplicate entry
-- **Foreign key violations**: Cascade delete handled by database, notify user of removed related data
-- **Check constraint violations**: Validate inputs before submission to prevent errors
-- **Not null violations**: Form validation ensures all required fields are filled
+### Counters
+The number on the "Reservas por Confirmar" menu item, the dashboard cards and the "Pagos" menu item come from separate hooks that use the same rules as their lists, so the numbers match. Realtime channel names are unique per hook instance.
+
+## WhatsApp messages (Req. 11)
+
+All text lives in `src/lib/whatsappUtils.ts`. Links are `https://wa.me/<digits>?text=<encoded>`; `toWhatsAppNumber` accepts `+` international numbers, legacy 9-digit Peruvian numbers (prefix 51) and numbers that already include their country code.
+
+| Function | Used in | Text |
+|----------|---------|------|
+| `createConfirmedReservationsMessage(name, reservations[])` | Reservas por Confirmar | "¡Hola {name}! 🎾 Te escribimos del Club de Tenis Leoncio Prado. Tu reserva está confirmada:" (plural for several) + court/date/hour blocks + "¡Disfruta del tenis!" |
+| `createPaymentThanksMessage(name)` | Pagos, panel "Pagos confirmados" | "¡Hola {name}! 🎾 Te escribimos del Club de Tenis Leoncio Prado. ¡Gracias por tu pago!" |
+| `createPaymentFollowUpMessage(name, body, reservations[])` + `FOLLOW_UP_TEMPLATES` | Pagos, `ClientMessageModal` | greeting + template or own text + blocks with court, date, hour range and amount |
+
+`formatHourRange12` (in `dateUtils.ts`) produces "2:00 - 3:00 PM" and "11:00 AM - 12:00 PM" and is shared with the admin calendar.
+
+Out of scope: automatic sending through the WhatsApp Business Cloud API. It needs a verified business, approved templates, a per-message cost and a server function (Supabase Edge Function). The manual links cover the need today.
+
+## Error handling
+
+### Categories
+Validation, database, authentication, network and business-rule errors.
+
+### Database and network errors
+- `utils/databaseErrors.ts` maps Postgres/PostgREST codes to Spanish messages. Codes 42501, PGRST301, PGRST302 and PGRST303 become "your session expired or you lack permission"; messages for unrecognised errors include the code. `extractErrorCode` only accepts SQLSTATE or `PGRST` codes.
+- `utils/networkErrors.ts` classifies connection failures ("Failed to fetch", "Load failed" on iOS) so they are not shown as database errors.
+- Auth errors are translated in `getAuthErrorMessage` (wrong credentials, short password, password equal to the old one, e-mail rate limit, missing session).
+- The production build keeps `console.error` and `console.warn` (`drop_console: false`; `log`, `info`, `debug`, `trace` are removed as pure functions), so a user's browser console explains failures.
+
+### Loading
+Skeletons appear on the first load; the administrator dashboard does not replace its content with a skeleton on refresh. The pages that process several items report how many failed and why instead of stopping at the first error.
+
+## Build and deployment (Req. 29)
+
+- `vercel.json`: every route rewrites to `/index.html`; `/sw.js` is served with `no-cache`; `/assets/*` with a one-year immutable cache.
+- Environment variables per Vercel environment: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, optional `VITE_CLUB_NAME` and club contact values.
+- Vite `manualChunks` splits vendor code; terser minifies.
+- SQL migrations (`supabase/migrations/*.sql`) are run by hand in the Supabase SQL editor. Redirect URLs for password recovery are configured in Authentication > URL Configuration.
+- `scripts/generate-logo-icons.mjs` builds the PWA icons from `scripts/logo-source.png` (shadows, brightness and saturation adjusted); `src/assets/logo.png` is the in-app logo.
+
+## Known limitations and decisions
+
+1. **`block_reason` is overloaded.** Blocks use it for their reason and `rejectPayment` also writes the rejection reason there. Code treats a reservation as a block only when `block_reason` is set and `status <> rejected`. A cleaner model would store the payment rejection reason in `rejection_reason`.
+2. **"Mensaje Enviado" is a declaration.** The app cannot know whether the message left WhatsApp; the administrator says so. Migration 09 marks every reservation that existed as already notified, and the reservations the administrator creates directly are marked at creation.
+3. **Per-hook counters.** Each counter has its own query and must be kept in line with its list.
+4. **No refunds.** The app does not handle refunds. The unused `refunded` value stays in the PostgreSQL enum because PostgreSQL cannot drop a value from an enum without recreating the type.
+4b. **Cancelling a paid reservation.** It is allowed, with a warning, but the money is settled outside the app. The paid amount still counts in "Total Recaudado" of Pagos.
+5. **Phone in the profile.** The profile is the only source of the user's phone. The trigger `handle_new_user` (migration 08) copies the phone given at registration into `profiles.phone` (international format only); profiles created before it were completed by hand. A user who registered without a phone has an empty field in the reservation form. No screen lets a user change the phone yet.
+6. **Reservation page client.** The reservation summary requires a session; the selection survives only for the browser session.
+
+## Correctness Properties
+
+### Property 1: One displayed status
+
+For any reservation, `getDisplayStatus` returns exactly one of pending, confirmed, paid, rejected, blocked or completed, following the precedence table; filtering by a status never returns a reservation whose displayed status is another one.
+
+**Validates: Requirements 3, 9**
+
+### Property 2: A rejected payment is not a block
+
+A reservation with `status = rejected` is never displayed as blocked and is never removed from Pagos, even when `block_reason` is set. A reservation with `block_reason` set and `status <> rejected` never appears in Pagos or in Reservas por Confirmar.
+
+**Validates: Requirements 3, 10, 15**
+
+### Property 3: One active reservation per block
+
+For any court, date and hour there is at most one reservation whose status is not `rejected`; a second insert fails and the client is told which block was taken.
+
+**Validates: Requirements 3, 5**
+
+### Property 4: Ordering
+
+For any list of reservations, the admin calendar lists them by start hour ascending and, for equal hours, by court ascending.
+
+**Validates: Requirements 9**
+
+### Property 5: The confirmation message covers every confirmed request
+
+For any set of a client's requests confirmed and not yet marked as sent (one by one or all at once, before or after reloading the page), the message built from the client's confirmed box contains exactly those requests, each once, and none that is still pending, failed or already marked as sent.
+
+**Validates: Requirements 10, 11**
+
+### Property 6: One thank-you per client
+
+However many of a client's payments are confirmed and not yet marked as sent, "Pagos confirmados" shows one entry and one WhatsApp link for that client, until "Mensaje Enviado" is pressed.
+
+**Validates: Requirements 11, 15**
+
+### Property 7: Follow-up message reflects the selection
+
+The preview and the WhatsApp link of `ClientMessageModal` carry the same text, and that text mentions exactly the ticked reservations.
+
+**Validates: Requirements 11**
+
+### Property 8: Hour ranges
+
+For any hour `h` in 7..21, the displayed range starts at `h` and ends at `h + 1`, with the period (AM/PM) changing only when the range crosses noon.
+
+**Validates: Requirements 9, 15, 23**
+
+### Property 9: Recovery needs the link
+
+The new-password form is shown only when recovery mode is active and a session exists; leaving the mode (success or sign-out) hides it again.
+
+**Validates: Requirements 27**
+
+### Property 10: Default phone
+
+The phone loaded for the reservation form is the phone of the profile, or empty when the profile has none; the account metadata is never used.
+
+**Validates: Requirements 5**
 
 ## Testing Strategy
 
-### Testing Approach
+### Tools
+Vitest with React Testing Library and jest-dom (`vitest.config.ts`). Included globs: `src/components/**`, `src/utils/__tests__`, `src/api/__tests__`, `src/hooks/__tests__`, `src/context/__tests__`, `src/pages/__tests__` and `src/__tests__/whatsappUtils.test.ts`. Supabase is mocked per test file; browser APIs absent in jsdom (such as `matchMedia`) are stubbed in the tests that need them. There are no end-to-end or visual-regression tests yet.
 
-This feature primarily involves UI rendering, CRUD operations, and configuration management. Property-based testing is not applicable because:
+### What is covered
+- **Messages and formatting**: exact text of each WhatsApp message, hour ranges, phone normalisation.
+- **Admin cancel**: cancel offered for pending, confirmed and paid reservations that have not finished, never for blocks, rejected or finished ones; reason required; payment warning; errors shown.
+- **Admin calendar**: every displayed status finds its reservations through the filter, rejected payments are not blocks, finished reservations are gray, ordering by hour then court, hour ranges.
+- **Reservas por Confirmar**: grouping, confirming one by one and all at once, the WhatsApp message with every confirmed request (also those that were already confirmed when the page loaded), failed confirmations, "Mensaje Enviado" and that opening WhatsApp does not mark anything.
+- **Pagos**: blocks excluded, rejected payments kept, hour range, thank-you panel from the database with "Mensaje Enviado", `ClientMessageModal`, CSV with hour range, card layout under 768 px and table on wide screens.
+- **Auth**: forgot-password page (including the 60 second wait), reset page (valid link, invalid link, loading), `AuthContext` (reset request, recovery mode, phone fallback), change password modal.
+- **Build**: a test checks that the production build keeps `console.error` and `console.warn`.
 
-1. **UI Rendering**: The interface involves visual components and user interactions that are best tested with example-based tests and visual regression testing
-2. **CRUD Operations**: Simple database create, read, update, delete operations with no complex transformation logic
-3. **Configuration Management**: Setting and retrieving configuration values with validation
-4. **External Service Integration**: WhatsApp integration and Supabase API calls
+### Manual checks before a release
+`npx tsc --noEmit`, `npm run build`, `npx vitest run`. The recovery email and the Supabase redirect URLs can only be checked against a real project.
 
-### Recommended Testing Types
-
-1. **Unit Tests**: Component rendering, utility functions, form validation logic
-2. **Integration Tests**: API calls to Supabase, authentication flow, full user workflows
-3. **E2E Tests**: Critical user paths like reservation creation, admin approval flow
-4. **Visual Regression Tests**: UI component snapshots using a library like Chromatic or Storybook
-
-### Testing Tools
-
-- **Unit/Integration**: Vitest with React Testing Library
-- **E2E Testing**: Playwright or Cypress
-- **Visual Regression**: Storybook with Chromatic or Percy
-- **Component Documentation**: Storybook
-
-### Key Test Scenarios
-
-1. **Client Reservation Flow**:
-   - Date selection and availability display
-   - Time slot selection and validation
-   - Form submission with required fields
-   - Payment voucher upload and submission
-   - Reservation status tracking
-
-2. **Admin Management Flow**:
-   - Pending request approval/rejection
-   - Calendar view with all reservations
-   - Direct reservation creation
-   - Blocked slot management
-   - Payment status updates
-
-3. **Configuration Flow**:
-   - Fare range CRUD operations
-   - Contact information updates
-   - Court activation/deactivation
-
-4. **Error Handling Scenarios**:
-   - Network disconnection during submission
-   - Invalid form inputs
-   - Payment upload failures
-   - Concurrent reservation attempts
-
-5. **Offline Behavior**:
-   - Service worker caching
-   - Offline data access patterns
-   - Sync behavior when reconnecting
+### Key scenarios
+1. Client: pick blocks, confirm, see the reservation as pending, upload a comprobante after confirmation.
+2. Administrator: confirm several requests of a client one by one, send one WhatsApp; review comprobantes, confirm or reject, write about a missing payment.
+3. Account: change password; request and use a recovery link; open the reset page without a link.
+4. Errors: network loss while reserving, a block taken by someone else, expired session.
+5. Offline: cached shell loads, writes need a connection.

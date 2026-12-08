@@ -506,6 +506,95 @@ export async function rejectReservation(
 }
 
 /**
+ * Cancel a reservation that is pending or already confirmed (admin operation).
+ *
+ * The reason is saved so the client sees it in "Mis reservas", and the block becomes
+ * free again. A payment already confirmed is not refunded by the app: the
+ * administrator settles that with the client.
+ */
+export async function cancelReservationAsAdmin(
+  reservationId: string,
+  reason: string
+): Promise<{ success: boolean; error?: string }> {
+  const trimmedReason = reason?.trim();
+  if (!trimmedReason) {
+    return { success: false, error: 'El motivo de la cancelaci\u00f3n es obligatorio' };
+  }
+
+  try {
+    const { data: existing } = await getReservationById(reservationId);
+    const { id: adminUserId } = await getCurrentAdminUser();
+
+    const { data, error } = await supabase
+      .from('reservations')
+      .update({
+        status: 'rejected' as ReservationStatus,
+        rejection_reason: trimmedReason,
+        updated_at: new Date().toISOString(),
+        updated_by: adminUserId,
+      })
+      .eq('id', reservationId)
+      .in('status', ['pending_confirmation', 'confirmed', 'paid'])
+      .is('block_reason', null)
+      .select('id');
+
+    if (error) {
+      const handledError = handleDatabaseError(error);
+      console.error('[Reservation] Admin cancel error:', handledError.logMessage);
+      return { success: false, error: handledError.userMessage };
+    }
+    if (!data || data.length === 0) {
+      return { success: false, error: 'Esta reserva ya fue cancelada o ya no se puede cancelar.' };
+    }
+
+    await createAuditLog({
+      reservationId,
+      userId: adminUserId,
+      action: 'CANCELLED',
+      oldValue: { status: existing?.status, payment_status: existing?.payment_status },
+      newValue: { status: 'rejected' },
+      reason: trimmedReason,
+    });
+
+    return { success: true };
+  } catch (error) {
+    const handledError = handleDatabaseError(error);
+    console.error('[Reservation] Admin cancel error:', handledError.logMessage);
+    return { success: false, error: handledError.userMessage };
+  }
+}
+
+/**
+ * Record that the administrator already told the client (admin operation).
+ * 'confirmation': the reservation was confirmed. 'payment': the payment was confirmed.
+ */
+export async function markClientNotified(
+  reservationIds: string[],
+  kind: 'confirmation' | 'payment'
+): Promise<{ success: boolean; error?: string }> {
+  if (reservationIds.length === 0) return { success: true };
+
+  try {
+    const column = kind === 'confirmation' ? 'confirmation_notified_at' : 'payment_notified_at';
+    const { error } = await supabase
+      .from('reservations')
+      .update({ [column]: new Date().toISOString() })
+      .in('id', reservationIds);
+
+    if (error) {
+      const handledError = handleDatabaseError(error);
+      console.error('[Reservation] Mark notified error:', handledError.logMessage);
+      return { success: false, error: handledError.userMessage };
+    }
+    return { success: true };
+  } catch (error) {
+    const handledError = handleDatabaseError(error);
+    console.error('[Reservation] Mark notified error:', handledError.logMessage);
+    return { success: false, error: handledError.userMessage };
+  }
+}
+
+/**
  * Reject the comprobante(s) of a confirmed reservation (admin operation).
  * The reservation stays confirmed and the client can upload a new comprobante.
  */
@@ -709,6 +798,8 @@ export async function createDirectReservation(
         block_reason: null,
         user_id: null,
         created_by: adminUserId,
+        // The administrator made it for the client, so there is nothing to announce
+        confirmation_notified_at: new Date().toISOString(),
       })
       .select()
       .single();

@@ -65,7 +65,6 @@ const getPaymentLabel = (r: Reservation) => {
     case PaymentStatus.PAID: return 'Pagado';
     case PaymentStatus.VOUCHER_RECEIVED: return 'Comprobante recibido';
     case PaymentStatus.REJECTED: return 'Comprobante rechazado';
-    case PaymentStatus.REFUNDED: return 'Reembolsado';
     default: return 'Pendiente de pago';
   }
 };

@@ -37,6 +37,8 @@ const mocks = vi.hoisted(() => {
     from,
     reservationsSelect,
     blockSlot: vi.fn(),
+    confirmReservation: vi.fn(),
+    cancelReservationAsAdmin: vi.fn(),
     refreshBlocked: vi.fn(),
   };
 });
@@ -48,7 +50,11 @@ vi.mock('@/hooks', async (importOriginal) => ({
   useBlockedSlots: () => ({ refresh: mocks.refreshBlocked, blockedSlots: [] }),
 }));
 
-vi.mock('@/api/reservation', () => ({ blockSlot: mocks.blockSlot }));
+vi.mock('@/api/reservation', () => ({
+  blockSlot: mocks.blockSlot,
+  confirmReservation: mocks.confirmReservation,
+  cancelReservationAsAdmin: mocks.cancelReservationAsAdmin,
+}));
 
 vi.mock('@/api/auditLog', () => ({
   createAuditLog: vi.fn().mockResolvedValue({ success: true }),
@@ -119,6 +125,8 @@ describe('AdminCalendar', () => {
     mocks.db.reservationsError = null;
     mocks.eqUpdate.mockResolvedValue({ error: null });
     mocks.blockSlot.mockResolvedValue({ success: true, error: null });
+    mocks.confirmReservation.mockResolvedValue({ success: true });
+    mocks.cancelReservationAsAdmin.mockResolvedValue({ success: true });
     mocks.refreshBlocked.mockResolvedValue(undefined);
   });
 
@@ -501,23 +509,37 @@ describe('AdminCalendar', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('offers confirm and cancel only for pending reservations', async () => {
+    it('offers confirm and cancel for a pending reservation', async () => {
       const dialog = await openJuan();
       expect(within(dialog).getByRole('button', { name: 'Confirmar' })).toBeInTheDocument();
       expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
+    });
 
-      fireEvent.click(screen.getByRole('button', { name: 'Cerrar modal' }));
-      fireEvent.click(within(cell(15)).getAllByRole('button')[1]); // confirmed reservation
-      const confirmedDialog = await screen.findByRole('dialog');
-      expect(within(confirmedDialog).queryByRole('button', { name: 'Confirmar' })).not.toBeInTheDocument();
+    it('offers only cancel for a reservation the administrator already confirmed', async () => {
+      await renderCalendar();
+      fireEvent.click(within(cell(15)).getAllByRole('button')[1]); // Mar\u00eda, confirmed and paid
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).queryByRole('button', { name: 'Confirmar' })).not.toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
+    });
+
+    it.each<[string, Partial<Reservation>]>([
+      ['a blocked hour', { status: 'confirmed' as ReservationStatus, block_reason: 'Mantenimiento' }],
+      ['a cancelled reservation', { status: 'rejected' as ReservationStatus }],
+      ['a confirmed reservation that already finished', { status: 'confirmed' as ReservationStatus, date: '2026-06-10' }],
+    ])('does not offer cancel for %s', async (_name, overrides) => {
+      await renderCalendar([makeReservation(overrides)]);
+      fireEvent.click(within(cell(overrides.date ? 10 : 15)).getAllByRole('button')[0]);
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole('button', { name: 'Confirmar' })).not.toBeInTheDocument();
     });
 
     it('confirms the reservation', async () => {
       const dialog = await openJuan();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar' }));
 
-      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ status: 'confirmed' }));
-      expect(mocks.eqUpdate).toHaveBeenCalledWith('id', '1');
+      await waitFor(() => expect(mocks.confirmReservation).toHaveBeenCalledWith('1'));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
 
@@ -533,8 +555,47 @@ describe('AdminCalendar', () => {
       expect(confirmCancel).toBeEnabled();
       await user.click(confirmCancel);
 
-      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ status: 'rejected' }));
-      expect(mocks.eqUpdate).toHaveBeenCalledWith('id', '1');
+      await waitFor(() => expect(mocks.cancelReservationAsAdmin).toHaveBeenCalledWith('1', 'No asisti\u00f3'));
+    });
+
+    it('cancels a confirmed reservation with a reason and warns when it was already paid', async () => {
+      const user = userEvent.setup();
+      await renderCalendar();
+      fireEvent.click(within(cell(15)).getAllByRole('button')[1]); // Mar\u00eda, confirmed and paid
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+
+      expect(within(dialog).getByText(/El pago de esta reserva ya fue confirmado/)).toBeInTheDocument();
+      await user.type(within(dialog).getByPlaceholderText('Motivo de la cancelaci\u00f3n'), 'Cancha en reparaci\u00f3n');
+      await user.click(within(dialog).getByRole('button', { name: 'S\u00ed, cancelar reserva' }));
+
+      await waitFor(() =>
+        expect(mocks.cancelReservationAsAdmin).toHaveBeenCalledWith('2', 'Cancha en reparaci\u00f3n')
+      );
+      expect(mocks.confirmReservation).not.toHaveBeenCalled();
+    });
+
+    it('does not warn about a payment when the reservation was not paid', async () => {
+      const user = userEvent.setup();
+      const dialog = await openJuan();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      expect(within(dialog).queryByText(/El pago de esta reserva ya fue confirmado/)).not.toBeInTheDocument();
+    });
+
+    it('shows the reason when the reservation could not be cancelled', async () => {
+      const user = userEvent.setup();
+      mocks.cancelReservationAsAdmin.mockResolvedValue({
+        success: false,
+        error: 'Esta reserva ya fue cancelada o ya no se puede cancelar.',
+      });
+      const dialog = await openJuan();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      await user.type(within(dialog).getByPlaceholderText('Motivo de la cancelaci\u00f3n'), 'Motivo');
+      await user.click(within(dialog).getByRole('button', { name: 'S\u00ed, cancelar reserva' }));
+
+      expect(
+        await screen.findByText(/Esta reserva ya fue cancelada o ya no se puede cancelar/)
+      ).toBeInTheDocument();
     });
 
     it('can back out of the cancellation', async () => {
@@ -543,7 +604,7 @@ describe('AdminCalendar', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'No, mantener' }));
 
       expect(within(dialog).getByRole('button', { name: 'Confirmar' })).toBeInTheDocument();
-      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.cancelReservationAsAdmin).not.toHaveBeenCalled();
     });
 
     it('shows the block reason and the voucher link when present', async () => {

@@ -8,9 +8,12 @@ const mocks = vi.hoisted(() => ({
   confirmPayment: vi.fn(),
   rejectPayment: vi.fn(),
   rejectComprobante: vi.fn(),
+  markClientNotified: vi.fn(),
   getComprobantes: vi.fn(),
   getComprobanteUrl: vi.fn(),
   rows: [] as unknown[],
+  /** What the query for payments still to thank returns */
+  paidRows: [] as unknown[],
 }));
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from, auth: { getSession: vi.fn() } } }));
@@ -22,16 +25,25 @@ vi.mock('@/api/reservation', () => ({
   confirmPayment: mocks.confirmPayment,
   rejectPayment: mocks.rejectPayment,
   rejectComprobante: mocks.rejectComprobante,
+  markClientNotified: mocks.markClientNotified,
 }));
 vi.mock('@/api/comprobantes', () => ({
   getComprobantesByReservation: mocks.getComprobantes,
   getComprobanteUrl: mocks.getComprobanteUrl,
 }));
 
+// Two queries run on 'reservations': the payments table and the payments still to thank
+// (recognised by its filter payment_status = paid).
 const makeQuery = () => {
   const query: Record<string, unknown> = {};
-  for (const m of ['select', 'neq', 'or', 'order']) query[m] = vi.fn(() => query);
-  query.then = (resolve: (value: unknown) => unknown) => resolve({ data: mocks.rows, error: null });
+  let toThank = false;
+  for (const m of ['select', 'neq', 'or', 'is', 'order']) query[m] = vi.fn(() => query);
+  query.eq = vi.fn((column: string, value: string) => {
+    if (column === 'payment_status' && value === 'paid') toThank = true;
+    return query;
+  });
+  query.then = (resolve: (value: unknown) => unknown) =>
+    resolve({ data: toThank ? mocks.paidRows : mocks.rows, error: null });
   return query as Record<string, ReturnType<typeof vi.fn>>;
 };
 
@@ -80,6 +92,7 @@ const comprobante = (id: string, count = 1) => ({
 });
 
 let query: ReturnType<typeof makeQuery>;
+const queries: ReturnType<typeof makeQuery>[] = [];
 
 const rowOf = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
 
@@ -87,8 +100,15 @@ describe('PaymentManagement', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.rows = [IN_REVIEW, UNPAID];
-    query = makeQuery();
-    mocks.from.mockImplementation(() => query);
+    mocks.paidRows = [];
+    mocks.markClientNotified.mockResolvedValue({ success: true });
+    // Every call to from() gets its own query, like Supabase
+    mocks.from.mockImplementation(() => {
+      query = makeQuery();
+      queries.push(query);
+      return query;
+    });
+    queries.length = 0;
     mocks.getComprobantes.mockResolvedValue({ r1: [comprobante('v1', 2), comprobante('v2')] });
     mocks.getComprobanteUrl.mockResolvedValue('https://signed.example/c.jpg');
     mocks.confirmPayment.mockResolvedValue({ success: true });
@@ -100,7 +120,7 @@ describe('PaymentManagement', () => {
   it('leaves out the requests the administrator has not confirmed yet', async () => {
     render(<PaymentManagement />);
     await screen.findByText('Ana Torres');
-    expect(query.neq).toHaveBeenCalledWith('status', 'pending_confirmation');
+    expect(queries[0].neq).toHaveBeenCalledWith('status', 'pending_confirmation');
   });
 
   it('does not list blocked hours, which have no payment', async () => {
@@ -145,7 +165,7 @@ describe('PaymentManagement', () => {
         render(<PaymentManagement />);
         await screen.findByText('Ana Torres');
 
-        const filter = query.or.mock.calls[0][0] as string;
+        const filter = queries[0].or.mock.calls[0][0] as string;
         expect(filter).toContain('date.gte.2026-05-18');
         expect(filter).toContain('date.lte.2026-08-16');
         expect(screen.getByLabelText('Fecha fin')).toHaveValue('2026-08-16');
@@ -157,7 +177,7 @@ describe('PaymentManagement', () => {
     it('always includes the comprobantes in review, whatever their date', async () => {
       render(<PaymentManagement />);
       await screen.findByText('Ana Torres');
-      expect(query.or.mock.calls[0][0]).toContain(
+      expect(queries[0].or.mock.calls[0][0]).toContain(
         'and(status.eq.confirmed,payment_status.eq.voucher_received)'
       );
     });
@@ -227,20 +247,44 @@ describe('PaymentManagement', () => {
   });
 
   describe('WhatsApp to the client', () => {
-    const J2 = make({ id: 'r4', customer_name: 'Juan P\u00e9rez', start_hour: 18 });
+    // Paid reservations the client has not been thanked for yet, as the database returns them
+    const PAID_1 = make({ id: 'p1', payment_status: PaymentStatus.PAID, start_hour: 9 });
+    const PAID_2 = make({ id: 'p2', payment_status: PaymentStatus.PAID, start_hour: 18 });
+    const PAID_ANA = make({
+      id: 'p3',
+      user_id: 'user-2',
+      customer_name: 'Ana Torres',
+      customer_phone: '+51911222333',
+      payment_status: PaymentStatus.PAID,
+    });
+
     const thanksLink = (name: string) =>
       screen.getByRole('link', { name: new RegExp('WhatsApp a ' + name) }) as HTMLAnchorElement;
+    const thanksQuery = () =>
+      queries.find((q) => q.eq.mock.calls.some(([col]: string[]) => col === 'payment_status'));
 
     it('has no WhatsApp button on each reservation', async () => {
       render(<PaymentManagement />);
       await screen.findByText('Ana Torres');
       expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
+      expect(screen.queryByText('Pagos confirmados')).not.toBeInTheDocument();
     });
 
-    it('thanks the client for the payment once it is confirmed', async () => {
+    it('asks for the confirmed payments the client was not thanked for, whatever their date', async () => {
       render(<PaymentManagement />);
       await screen.findByText('Ana Torres');
-      fireEvent.click(within(rowOf('Juan P\u00e9rez')).getByRole('button', { name: 'Confirmar' }));
+
+      const q = thanksQuery()!;
+      expect(q.eq).toHaveBeenCalledWith('payment_status', 'paid');
+      expect(q.neq).toHaveBeenCalledWith('status', 'rejected');
+      expect(q.is).toHaveBeenCalledWith('payment_notified_at', null);
+      expect(q.is).toHaveBeenCalledWith('block_reason', null);
+      expect(q.or).not.toHaveBeenCalled(); // no date range
+    });
+
+    it('shows the thank-you for payments confirmed earlier, right after loading the page', async () => {
+      mocks.paidRows = [PAID_1];
+      render(<PaymentManagement />);
 
       await screen.findByText('Pagos confirmados');
       const text = decodeURIComponent(thanksLink('Juan').href.split('?text=')[1]);
@@ -250,18 +294,24 @@ describe('PaymentManagement', () => {
       expect(thanksLink('Juan').href).toContain('wa.me/51987654321');
     });
 
-    it('sends one message for all the payments confirmed one by one', async () => {
-      mocks.rows = [IN_REVIEW, J2, UNPAID];
+    it('appears after the administrator confirms a payment', async () => {
       render(<PaymentManagement />);
       await screen.findByText('Ana Torres');
+      expect(screen.queryByText('Pagos confirmados')).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getAllByRole('button', { name: 'Confirmar' })[0]);
-      await screen.findByText(/^1 reserva pagada/);
-      fireEvent.click(screen.getAllByRole('button', { name: 'Confirmar' })[1]);
+      mocks.paidRows = [PAID_1]; // what the database returns once the payment is saved
+      fireEvent.click(within(rowOf('Juan P\u00e9rez')).getByRole('button', { name: 'Confirmar' }));
+      await screen.findByText('Pagos confirmados');
+      expect(mocks.confirmPayment).toHaveBeenCalledWith('r1');
+    });
+
+    it('sends one message for all the payments of a client', async () => {
+      mocks.paidRows = [PAID_1, PAID_2, PAID_ANA];
+      render(<PaymentManagement />);
+
       await screen.findByText(/2 reservas pagadas/);
-
-      expect(mocks.confirmPayment).toHaveBeenCalledTimes(2);
-      expect(screen.getAllByRole('link', { name: /WhatsApp/ })).toHaveLength(1);
+      expect(screen.getByText(/^1 reserva pagada/)).toBeInTheDocument(); // Ana
+      expect(screen.getAllByRole('link', { name: /WhatsApp/ })).toHaveLength(2); // Juan and Ana
     });
 
     it('does not thank for a payment that could not be confirmed', async () => {
@@ -269,20 +319,45 @@ describe('PaymentManagement', () => {
       render(<PaymentManagement />);
       await screen.findByText('Ana Torres');
       fireEvent.click(within(rowOf('Juan P\u00e9rez')).getByRole('button', { name: 'Confirmar' }));
-
       await screen.findByText('Ya fue atendida.');
       expect(screen.queryByText('Pagos confirmados')).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument();
     });
 
-    it('lets the administrator hide the notice once the client was told', async () => {
+    it('keeps the thank-you after opening WhatsApp, until the administrator says it was sent', async () => {
+      mocks.paidRows = [PAID_1];
       render(<PaymentManagement />);
-      await screen.findByText('Ana Torres');
-      fireEvent.click(within(rowOf('Juan P\u00e9rez')).getByRole('button', { name: 'Confirmar' }));
       await screen.findByText('Pagos confirmados');
 
-      fireEvent.click(screen.getByRole('button', { name: 'Ocultar' }));
-      expect(screen.queryByText('Pagos confirmados')).not.toBeInTheDocument();
+      fireEvent.click(thanksLink('Juan'));
+      expect(mocks.markClientNotified).not.toHaveBeenCalled();
+      expect(screen.getByText('Pagos confirmados')).toBeInTheDocument();
+    });
+
+    it('calls the button "Mensaje Enviado" and records the payments of that client only', async () => {
+      mocks.paidRows = [PAID_1, PAID_2, PAID_ANA];
+      render(<PaymentManagement />);
+      await screen.findByText(/2 reservas pagadas/);
+      expect(screen.queryByRole('button', { name: 'Ocultar' })).not.toBeInTheDocument();
+
+      mocks.paidRows = [PAID_ANA]; // after saving, Juan's payments are no longer returned
+      const juan = screen.getByText(/2 reservas pagadas/).closest('li') as HTMLElement;
+      fireEvent.click(within(juan).getByRole('button', { name: 'Mensaje Enviado' }));
+
+      await waitFor(() => expect(mocks.markClientNotified).toHaveBeenCalledWith(['p1', 'p2'], 'payment'));
+      await waitFor(() => expect(screen.queryByText(/2 reservas pagadas/)).not.toBeInTheDocument());
+      expect(screen.getByText(/^1 reserva pagada/)).toBeInTheDocument();
+    });
+
+    it('keeps the thank-you and says why when it could not be recorded', async () => {
+      mocks.markClientNotified.mockResolvedValue({ success: false, error: 'Sin permiso.' });
+      mocks.paidRows = [PAID_1];
+      render(<PaymentManagement />);
+      await screen.findByText('Pagos confirmados');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mensaje Enviado' }));
+      expect(await screen.findByText('Sin permiso.')).toBeInTheDocument();
+      expect(screen.getByText('Pagos confirmados')).toBeInTheDocument();
     });
   });
 

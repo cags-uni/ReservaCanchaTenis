@@ -6,7 +6,7 @@ import { addDays, format, subDays } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Button, Modal, Card, Alert } from '@/components';
 import { Skeleton } from '@/components';
-import { confirmPayment, rejectPayment, rejectComprobante } from '@/api/reservation';
+import { confirmPayment, rejectPayment, rejectComprobante, markClientNotified } from '@/api/reservation';
 import { getComprobantesByReservation, type PaymentComprobante } from '@/api/comprobantes';
 import ComprobanteGallery from '@/components/common/ComprobanteGallery';
 import { getCurrentAdminUser } from '@/api/auditLog';
@@ -40,7 +40,6 @@ const STATUS_LABELS: Record<PaymentStatus, { label: string; color: string }> = {
   [PaymentStatus.VOUCHER_RECEIVED]: { label: 'Comprobante Recibido', color: 'bg-blue-100 text-blue-700' },
   [PaymentStatus.PAID]: { label: 'Pagado', color: 'bg-green-100 text-green-700' },
   [PaymentStatus.REJECTED]: { label: 'Rechazado', color: 'bg-red-100 text-red-700' },
-  [PaymentStatus.REFUNDED]: { label: 'Reintegrado', color: 'bg-orange-100 text-orange-700' },
 };
 
 // A cancelled reservation keeps its old payment status; show that it is cancelled instead
@@ -101,9 +100,10 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   const [rejectMode, setRejectMode] = useState<'comprobante' | 'reservation'>('reservation');
   const [comprobantes, setComprobantes] = useState<Record<string, PaymentComprobante[]>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
-  // Payments confirmed from this screen. The client gets one WhatsApp message for all of them,
-  // however they were confirmed (one by one or not).
-  const [paidHere, setPaidHere] = useState<Reservation[]>([]);
+  // Confirmed payments the client has not been thanked for yet. They stay until the administrator
+  // presses "Mensaje Enviado", whatever the date range or the page reloads in between.
+  const [paidToThank, setPaidToThank] = useState<Reservation[]>([]);
+  const [notifying, setNotifying] = useState<string | null>(null);
   // Reservation the administrator started writing to the client from
   const [messageTarget, setMessageTarget] = useState<Reservation | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
@@ -143,6 +143,23 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         (r) => !r.block_reason || r.status === ReservationStatus.REJECTED
       );
       setReservations(rows);
+
+      // Payments waiting for the thank-you message (a failure here must not hide the payments)
+      try {
+        const { data: thanks, error: thanksError } = await supabase
+          .from('reservations')
+          .select('*')
+          .eq('payment_status', PaymentStatus.PAID)
+          .neq('status', 'rejected')
+          .is('payment_notified_at', null)
+          .is('block_reason', null)
+          .order('updated_at', { ascending: true });
+        if (thanksError) throw new Error(thanksError.message);
+        setPaidToThank((thanks ?? []) as Reservation[]);
+      } catch (thanksFailure) {
+        console.error('Error loading payments to thank:', thanksFailure);
+        setPaidToThank([]);
+      }
 
       // Comprobantes uploaded by the clients (a failure here must not hide the payments)
       try {
@@ -184,13 +201,13 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
     });
   }, [reservations, searchTerm, statusFilter, paymentMethodFilter]);
 
-  /** Clients whose payments were confirmed from this screen, one entry per client. */
+  /** Clients with confirmed payments still to thank, one entry per client. */
   const paidClients = useMemo(() => {
     const byClient = new Map<
       string,
       { key: string; customerName: string; customerPhone: string; reservations: Reservation[] }
     >();
-    for (const r of paidHere) {
+    for (const r of paidToThank) {
       const key = clientKeyOf(r);
       const client = byClient.get(key);
       if (client) client.reservations.push(r);
@@ -209,11 +226,16 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       )
     );
     return list;
-  }, [paidHere]);
+  }, [paidToThank]);
 
-  const dismissPaidClient = (key: string) => {
+  /** The administrator sent the thank-you: the client leaves the list. */
+  const markThanked = async (key: string) => {
     const ids = paidClients.find((c) => c.key === key)?.reservations.map((r) => r.id) ?? [];
-    setPaidHere((prev) => prev.filter((r) => !ids.includes(r.id)));
+    setNotifying(key);
+    const result = await markClientNotified(ids, 'payment');
+    await fetchPayments(); // clears the error, so report afterwards
+    if (!result.success) setError(result.error || 'No se pudo marcar el mensaje como enviado');
+    setNotifying(null);
   };
 
   // Statistics
@@ -252,10 +274,6 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         throw new Error(result.error || 'Error al confirmar el pago');
       }
 
-      setPaidHere((prev) => [
-        ...prev.filter((r) => r.id !== reservation.id),
-        { ...reservation, status: ReservationStatus.PAID, payment_status: PaymentStatus.PAID },
-      ]);
       await fetchPayments();
       onRefresh?.();
     } catch (err) {
@@ -659,7 +677,8 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         <Card className="border border-green-200 bg-green-50">
           <h3 className="text-sm font-semibold text-green-800">Pagos confirmados</h3>
           <p className="text-xs text-green-700">
-            Un solo mensaje por cliente, aunque haya confirmado varias reservas.
+            Un solo mensaje por cliente, aunque haya confirmado varias reservas. Env&iacute;a el mensaje
+            por WhatsApp y luego pulsa &laquo;Mensaje Enviado&raquo;.
           </p>
           <ul className="mt-3 divide-y divide-green-100">
             {paidClients.map((client) => (
@@ -685,10 +704,11 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                   />
                   <button
                     type="button"
-                    onClick={() => dismissPaidClient(client.key)}
-                    className="text-xs text-green-700 underline"
+                    onClick={() => void markThanked(client.key)}
+                    disabled={notifying === client.key}
+                    className="rounded-lg border border-green-300 bg-white px-2.5 py-1 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-50"
                   >
-                    Ocultar
+                    Mensaje Enviado
                   </button>
                 </div>
               </li>

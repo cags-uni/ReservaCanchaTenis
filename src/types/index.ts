@@ -13,8 +13,7 @@ export enum PaymentStatus {
   PENDING = 'pending',
   VOUCHER_RECEIVED = 'voucher_received',
   PAID = 'paid',
-  REJECTED = 'rejected',
-  REFUNDED = 'refunded'
+  REJECTED = 'rejected'
 }
 
 export enum UserRole {
@@ -58,6 +57,10 @@ export interface Reservation {
   block_reason: string | null;
   /** Why the reservation was rejected or cancelled by the customer */
   rejection_reason?: string | null;
+  /** When the administrator told the client (by WhatsApp) that the reservation was confirmed */
+  confirmation_notified_at?: string | null;
+  /** When the administrator thanked the client for the payment */
+  payment_notified_at?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

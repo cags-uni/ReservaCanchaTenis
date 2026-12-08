@@ -8,19 +8,11 @@ import {
   addCountryCode,
   generateWhatsAppLink,
   generateDirectWhatsAppLink,
-  generateSupportLink,
-  createReservationConfirmationMessage,
-  createReservationContactMessage,
   createConfirmedReservationsMessage,
   createPaymentThanksMessage,
   createPaymentFollowUpMessage,
   FOLLOW_UP_TEMPLATES,
-  createCancellationMessage,
-  createPaymentReminderMessage,
-  createBlockNotificationMessage,
-  createNewReservationNotification,
   isValidWhatsAppNumber,
-  createVoucherUploadLink,
   WHATSAPP_API_BASE,
   COUNTRY_CODE,
 } from '../lib/whatsappUtils';
@@ -173,65 +165,9 @@ describe('whatsappUtils', () => {
       expect(generateDirectWhatsAppLink('+573001234567')).toBe('https://wa.me/573001234567');
     });
   });
-  describe('generateSupportLink', () => {
-    it('generates support link with subject', () => {
-      const link = generateSupportLink('999888777', 'Reserva');
-      expect(link).toContain('text=');
-      expect(link).toContain('Reserva');
-    });
-
-    it('includes description when provided', () => {
-      const link = generateSupportLink('999888777', 'Reserva', 'No puedo reservar');
-      expect(link).toContain('No%20puedo%20reservar');
-    });
-  });
-
   // ============================================
   // Message Template Tests
   // ============================================
-
-  describe('createReservationConfirmationMessage', () => {
-    it('creates confirmation message with correct format', () => {
-      const message = createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 14, 60);
-      expect(message).toContain('Hola Juan');
-      expect(message).toContain('Cancha 1');
-      expect(message).toContain('15/01/2024');
-      expect(message).toContain('S/ 60.00');
-    });
-
-    it('formats time correctly for PM hours', () => {
-      const message = createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 14, 60);
-      expect(message).toContain('2:00 - 3:00 PM');
-    });
-
-    it('formats time correctly for AM hours', () => {
-      const message = createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 9, 50);
-      expect(message).toContain('9:00 - 10:00 AM');
-    });
-
-    it('formats the noon hours correctly', () => {
-      expect(createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 11, 60)).toContain(
-        '11:00 AM - 12:00 PM'
-      );
-      expect(createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 12, 60)).toContain(
-        '12:00 - 1:00 PM'
-      );
-      expect(createReservationConfirmationMessage('Juan', 'Cancha 1', '15/01/2024', 21, 60)).toContain(
-        '9:00 - 10:00 PM'
-      );
-    });
-  });
-
-  describe('createReservationContactMessage', () => {
-    it('greets the customer and describes the reservation', () => {
-      const message = createReservationContactMessage('Juan', 'Cancha 2', '15/01/2024', 18);
-      expect(message).toContain('Hola Juan');
-      expect(message).toContain('Cancha 2');
-      expect(message).toContain('15/01/2024');
-      expect(message).toContain('6:00 - 7:00 PM');
-      expect(message).not.toContain('confirmada');
-    });
-  });
 
   describe('createPaymentFollowUpMessage', () => {
     const res = (courtName: string, date: string, hour: number, price: number) => ({
@@ -307,41 +243,6 @@ describe('whatsappUtils', () => {
       expect(message.match(/Cancha:/g)).toHaveLength(2);
     });
   });
-  describe('createCancellationMessage', () => {
-    it('creates cancellation message with reason', () => {
-      const message = createCancellationMessage('Juan', 'Cancha 1', '15/01/2024', 14, 'Motivo de prueba');
-      expect(message).toContain('Hola Juan');
-      expect(message).toContain('cancelada');
-      expect(message).toContain('Motivo de prueba');
-    });
-  });
-
-  describe('createPaymentReminderMessage', () => {
-    it('creates payment reminder with Yape number', () => {
-      const message = createPaymentReminderMessage('Juan', 'Cancha 1', '15/01/2024', 14, 60, '999888777');
-      expect(message).toContain('pendiente de pago');
-      expect(message).toContain('S/ 60.00');
-      expect(message).toContain('999 888 777');
-    });
-  });
-
-  describe('createBlockNotificationMessage', () => {
-    it('creates block notification message', () => {
-      const message = createBlockNotificationMessage('Cancha 1', '15/01/2024', 14, 'Mantenimiento');
-      expect(message).toContain('Bloqueo de Cancha');
-      expect(message).toContain('Mantenimiento');
-    });
-  });
-
-  describe('createNewReservationNotification', () => {
-    it('creates new reservation notification for admin', () => {
-      const message = createNewReservationNotification('Juan', 'Cancha 1', '15/01/2024', 14, 60, '999888777');
-      expect(message).toContain('Nueva Solicitud de Reserva');
-      expect(message).toContain('Juan');
-      expect(message).toContain('S/ 60.00');
-    });
-  });
-
   // ============================================
   // Validation Tests
   // ============================================
@@ -358,19 +259,6 @@ describe('whatsappUtils', () => {
 
     it('returns false for too long numbers', () => {
       expect(isValidWhatsAppNumber('5199988877770000')).toBe(false);
-    });
-  });
-
-  describe('createVoucherUploadLink', () => {
-    it('creates voucher upload link', () => {
-      const link = createVoucherUploadLink('999888777', 'Juan', '15/01/2024', 'Cancha 1');
-      expect(link.startsWith('https://wa.me/51999888777?text=')).toBe(true);
-
-      // The message travels URL-encoded
-      const text = decodeURIComponent(link.split('?text=')[1]);
-      expect(text).toContain('Env\u00edo de Comprobante de Pago');
-      expect(text).toContain('Juan');
-      expect(text).toContain('Cancha 1');
     });
   });
 

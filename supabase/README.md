@@ -12,6 +12,8 @@ This directory contains all Supabase database migrations and configurations for 
 | `migrations/20240101000001_demo_data.sql` | Initial demo data: courts, fare ranges, settings | 2.4 |
 | `migrations/20240101000002_storage_buckets.sql` | Storage bucket configuration for vouchers | 2.1 |
 | `migrations/20240101000007_comprobantes_and_avatars.sql` | Payment comprobantes (several per client, each linked to one or more reservations), private `comprobantes` bucket, public `avatars` bucket, `profiles.avatar_url` | - |
+| `migrations/20240101000008_profile_phone_on_signup.sql` | `handle_new_user` copies the phone given at registration into `profiles.phone` | - |
+| `migrations/20240101000009_client_notified_flags.sql` | `reservations.confirmation_notified_at` and `payment_notified_at`: the WhatsApp messages the administrator still has to send | - |
 | `verify_schema.sql` | Verification script to check schema integrity | - |
 
 ## Setup Instructions
