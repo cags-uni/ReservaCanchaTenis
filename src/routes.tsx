@@ -21,6 +21,8 @@ const AdminPage = lazy(() => import('@/pages/AdminPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
 const RegisterPage = lazy(() => import('@/pages/RegisterPage'));
+const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'));
+const ResetPasswordPage = lazy(() => import('@/pages/ResetPasswordPage'));
 
 // ============================================
 // Type Definitions
@@ -138,6 +140,33 @@ export const routes: AppRoute[] = [
     },
   },
 
+  {
+    path: '/recuperar-contrasena',
+    element: (
+      <LazyRoute>
+        <ProtectedRoute requireAuth={false} redirectTo="/">
+          <ForgotPasswordPage />
+        </ProtectedRoute>
+      </LazyRoute>
+    ),
+    meta: {
+      title: 'Recuperar contraseña',
+      description: 'Recibe un enlace por correo para elegir una nueva contraseña',
+    },
+  },
+  {
+    // Reached from the email link, which signs the user in only to choose a new password
+    path: '/restablecer-contrasena',
+    element: (
+      <LazyRoute>
+        <ResetPasswordPage />
+      </LazyRoute>
+    ),
+    meta: {
+      title: 'Nueva contraseña',
+      description: 'Elige una nueva contraseña',
+    },
+  },
   // ========================================
   // Protected Client Routes
   // ========================================

@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
-    include: ['src/components/**/*.{test,spec}.{ts,tsx}', 'src/utils/__tests__/*.test.ts', 'src/api/__tests__/*.test.ts', 'src/hooks/__tests__/*.test.ts', 'src/__tests__/whatsappUtils.test.ts', 'src/pages/__tests__/*.test.tsx'],
+    include: ['src/components/**/*.{test,spec}.{ts,tsx}', 'src/utils/__tests__/*.test.ts', 'src/api/__tests__/*.test.ts', 'src/hooks/__tests__/*.test.ts', 'src/__tests__/whatsappUtils.test.ts', 'src/pages/__tests__/*.test.tsx', 'src/context/__tests__/*.test.tsx'],
     globals: true,
     setupFiles: ['./vitest.setup.ts'],
     coverage: {

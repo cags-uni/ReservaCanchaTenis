@@ -55,6 +55,14 @@ describe('LoginPage', () => {
     vi.useRealTimers();
   });
 
+  it('links to the password recovery page', () => {
+    renderLogin();
+    expect(screen.getByRole('link', { name: /Olvidaste tu contrase\u00f1a/ })).toHaveAttribute(
+      'href',
+      '/recuperar-contrasena'
+    );
+  });
+
   it('shows the club name', () => {
     renderLogin();
     expect(

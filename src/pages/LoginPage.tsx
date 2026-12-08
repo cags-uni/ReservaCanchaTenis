@@ -214,6 +214,15 @@ export default function LoginPage() {
               </div>
             </div>
 
+            <div className="-mt-3 text-right">
+              <Link
+                to="/recuperar-contrasena"
+                className="text-sm font-medium text-green-600 hover:text-green-700"
+              >
+                ¿Olvidaste tu contraseña?
+              </Link>
+            </div>
+
             {/* Submit Button */}
             <Button
               type="submit"

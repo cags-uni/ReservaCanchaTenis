@@ -19,6 +19,12 @@ interface AuthContextType {
   signOut: () => Promise<void>;
   /** Changes the password of the signed-in user, after checking the current one */
   changePassword: (currentPassword: string, newPassword: string) => Promise<{ error: Error | null }>;
+  /** Sends the "forgot your password" email with a link to choose a new one */
+  requestPasswordReset: (email: string) => Promise<{ error: Error | null }>;
+  /** True while the user arrived through the link of that email and has not chosen a password yet */
+  isPasswordRecovery: boolean;
+  /** Sets the new password after the user followed the link of the email */
+  updatePassword: (newPassword: string) => Promise<{ error: Error | null }>;
   
   // Role helpers
   isAuthenticated: boolean;
@@ -37,6 +43,18 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/**
+ * Whether the page was opened from the link of a password recovery email. Read when this module
+ * loads: the Supabase client removes the tokens from the address bar right after.
+ */
+const openedFromRecoveryLink = (() => {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(
+    `${window.location.hash.replace(/^#/, '')}&${window.location.search.replace(/^\?/, '')}`
+  );
+  return params.get('type') === 'recovery';
+})();
+
 // ============================================
 // Auth Provider Component
 // ============================================
@@ -46,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(openedFromRecoveryLink);
 
   // Fetch user profile from database
   const fetchUserProfile = useCallback(async (userId: string): Promise<UserProfile | null> => {
@@ -103,9 +122,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setSession(session);
           const profile = await fetchUserProfile(session.user.id);
           setUser(profile);
+        } else if (event === 'PASSWORD_RECOVERY' && session?.user) {
+          // The user came from the email link: signed in only to choose a new password
+          setIsPasswordRecovery(true);
+          setSession(session);
+          const profile = await fetchUserProfile(session.user.id);
+          setUser(profile);
         } else if (event === 'SIGNED_OUT') {
           setUser(null);
           setSession(null);
+          setIsPasswordRecovery(false);
         } else if (event === 'TOKEN_REFRESHED' && session) {
           setSession(session);
         } else if (event === 'INITIAL_SESSION' && session?.user) {
@@ -219,6 +245,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // "Forgot your password": the email carries a one-use link back to /restablecer-contrasena
+  const requestPasswordReset = async (email: string): Promise<{ error: Error | null }> => {
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/restablecer-contrasena`,
+      });
+      // Unknown addresses do not fail, so the answer never reveals who has an account
+      if (resetError) return { error: new Error(getAuthErrorMessage(resetError.message)) };
+      return { error: null };
+    } catch {
+      return { error: new Error('Error de conexión. Verifica tu conexión a internet.') };
+    }
+  };
+
+  // Choose the new password after following the link of the email
+  const updatePassword = async (newPassword: string): Promise<{ error: Error | null }> => {
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateError) return { error: new Error(getAuthErrorMessage(updateError.message)) };
+      setIsPasswordRecovery(false);
+      return { error: null };
+    } catch {
+      return { error: new Error('Error de conexión. Verifica tu conexión a internet.') };
+    }
+  };
+
   // Sign out method
   const signOut = async () => {
     try {
@@ -275,6 +327,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signUp,
     signOut,
     changePassword,
+    requestPasswordReset,
+    isPasswordRecovery,
+    updatePassword,
     isAuthenticated,
     isAdmin,
     hasRole,
@@ -332,6 +387,12 @@ function getAuthErrorMessage(errorMessage: string): string {
   }
   if (errorMessage.includes('Invalid email')) {
     return 'Por favor ingresa un correo electrónico válido.';
+  }
+  if (errorMessage.includes('rate limit')) {
+    return 'Se enviaron demasiados correos. Espera unos minutos e intenta de nuevo.';
+  }
+  if (errorMessage.includes('Auth session missing')) {
+    return 'El enlace venció o ya se usó. Solicita uno nuevo.';
   }
   if (errorMessage.includes('Too many requests')) {
     return 'Demasiados intentos. Por favor espera antes de intentar de nuevo.';
