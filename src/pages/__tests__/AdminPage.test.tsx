@@ -10,7 +10,9 @@ vi.mock('@/context/AuthContext', () => ({
     loading: false,
     signOut: vi.fn(),
     changePassword: vi.fn(),
-    user: { id: 'a1', full_name: 'Ana Admin', avatar_url: null },
+    updateProfile: vi.fn(),
+    changeEmail: vi.fn(),
+    user: { id: 'a1', full_name: 'Ana Admin', phone: '+51911222333', avatar_url: null },
     session: { user: { email: 'ana@club.com' } },
   }),
 }));
@@ -33,6 +35,24 @@ const renderPage = () =>
 
 describe('AdminPage', () => {
   afterEach(cleanup);
+
+  describe('Edit profile option', () => {
+    it('is in the header', () => {
+      renderPage();
+      expect(screen.getByRole('button', { name: 'Editar perfil' })).toBeInTheDocument();
+    });
+
+    it('opens the dialog with the data of the administrator', () => {
+      renderPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveTextContent('Editar perfil');
+      expect(within(dialog).getByLabelText('Nombre completo')).toHaveValue('Ana Admin');
+      expect(within(dialog).getByLabelText('Correo electrónico')).toHaveValue('ana@club.com');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
 
   describe('Change password option', () => {
     it('is in the header, next to signing out', () => {

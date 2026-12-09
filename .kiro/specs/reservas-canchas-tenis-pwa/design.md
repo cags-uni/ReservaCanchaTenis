@@ -256,7 +256,7 @@ The first matching row wins, so each reservation has exactly one displayed statu
 - **Pagos (`PaymentManagement`)**: confirmed reservations (not pending, not blocks; rejected payments stay), default range -30/+60 days plus every comprobante waiting for review. Statistics, filters, actions (mark received, confirm, reject comprobante, reject reservation). Below 768 px (`useMediaQuery('(max-width: 767px)')`) it renders one card per payment instead of the table; both layouts share `renderActions`, `renderComprobante` and the "Escribir al cliente" button. A "Pagos confirmados" panel, fed by its own query (paid, not cancelled, `payment_notified_at` empty, not a block; no date range), shows one thank-you WhatsApp button per client until "Mensaje Enviado" is pressed. `ClientMessageModal` writes about a payment: template select (unpaid, rejected, partial, own text), editable text, checklist of the client's reservations, live preview, `WhatsAppButton`. CSV export writes the hour as a range.
 - **Calendar (`AdminCalendar`)**: monthly grid, up to three events per day, day detail from 07:00 to 22:00; filters by court and displayed status apply to both; events and rows are sorted with `byHourThenCourt`; hours are shown as ranges (`formatHourRange12`).
 - **Cancelling**: in the calendar detail, "Cancelar" appears for pending reservations and for confirmed or paid ones that have not finished (`canCancel`); it asks for a reason, warns when the payment was already confirmed (the app does not refund), and calls `cancelReservationAsAdmin`. The client sees the reason in "Mis reservas".
-- **Account**: `ChangePasswordModal` (checks the current password with `signInWithPassword`, then `updateUser`), `AvatarModal`, both in `TopBar` and in the admin header.
+- **Account**: `ChangePasswordModal` (checks the current password with `signInWithPassword`, then `updateUser`), `AvatarModal` and `EditProfileModal`, all in `TopBar` and in the admin header. `EditProfileModal` is mounted only while open, so it starts from the saved data each time. It edits the name (3 to 100 characters), the WhatsApp number (required, same validation and `PhoneField` as the registration) and the e-mail. Name and phone go through `AuthContext.updateProfile`, which updates the user's own row in `profiles` (the existing policy lets a user update their row while keeping their role; `select('id')` detects a row blocked by the policy) and updates the user held in memory. A new e-mail goes through `AuthContext.changeEmail`: it verifies the current password, then `updateUser({ email }, { emailRedirectTo })`; Supabase sends the confirmation link and keeps the old e-mail until it is confirmed. The pending address (`session.user.new_email`) is shown in the dialog, and `AuthContext` refreshes the session on the `USER_UPDATED` event. The profile has no e-mail column: the e-mail lives only in Supabase Auth.
 
 ### Counters
 The number on the "Reservas por Confirmar" menu item, the dashboard cards and the "Pagos" menu item come from separate hooks that use the same rules as their lists, so the numbers match. Realtime channel names are unique per hook instance.
@@ -368,6 +368,12 @@ The new-password form is shown only when recovery mode is active and a session e
 The phone loaded for the reservation form is the phone of the profile, or empty when the profile has none; the account metadata is never used.
 
 **Validates: Requirements 5**
+
+### Property 11: The phone is never emptied
+
+For any attempt to edit the profile with an empty phone or one that fails the country rules, nothing is sent to the server and the error appears next to the phone field.
+
+**Validates: Requirements 26**
 
 ## Testing Strategy
 

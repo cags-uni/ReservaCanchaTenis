@@ -14,6 +14,7 @@ import { CLUB_NAME } from '@/lib/club';
 import Avatar from '@/components/common/Avatar';
 import ClubLogo from '@/components/common/ClubLogo';
 import ChangePasswordModal from '@/components/common/ChangePasswordModal';
+import EditProfileModal from '@/components/common/EditProfileModal';
 import useAuth from '@/context/AuthContext';
 
 // Navigation item type
@@ -95,6 +96,7 @@ const AdminPage: React.FC = () => {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   // Real-time pending count from Supabase
   // Requests waiting for confirmation, and comprobantes waiting for review (in Pagos)
@@ -328,6 +330,19 @@ const AdminPage: React.FC = () => {
                 </span>
               </div>
 
+              {/* Edit profile */}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setProfileOpen(true)}
+                aria-label="Editar perfil"
+                className="text-gray-600 hover:text-green-700 hover:bg-green-50"
+              >
+                <span className="flex items-center gap-2">
+                  {Icons.user}
+                  <span className="hidden md:inline">Editar perfil</span>
+                </span>
+              </Button>
               {/* Change password */}
               <Button
                 variant="ghost"
@@ -374,6 +389,7 @@ const AdminPage: React.FC = () => {
       </div>
 
       <ChangePasswordModal isOpen={passwordOpen} onClose={() => setPasswordOpen(false)} />
+      {profileOpen && <EditProfileModal onClose={() => setProfileOpen(false)} />}
     </div>
   );
 };

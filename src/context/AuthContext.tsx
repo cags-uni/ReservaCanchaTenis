@@ -19,6 +19,13 @@ interface AuthContextType {
   signOut: () => Promise<void>;
   /** Changes the password of the signed-in user, after checking the current one */
   changePassword: (currentPassword: string, newPassword: string) => Promise<{ error: Error | null }>;
+  /** Saves the name and WhatsApp number of the signed-in user in their profile */
+  updateProfile: (data: { fullName: string; phone: string }) => Promise<{ error: Error | null }>;
+  /**
+   * Starts the change of e-mail: checks the current password and asks Supabase to send a
+   * confirmation link to the new address. The old address keeps working until it is confirmed.
+   */
+  changeEmail: (newEmail: string, currentPassword: string) => Promise<{ error: Error | null }>;
   /** Sends the "forgot your password" email with a link to choose a new one */
   requestPasswordReset: (email: string) => Promise<{ error: Error | null }>;
   /** True while the user arrived through the link of that email and has not chosen a password yet */
@@ -132,7 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUser(null);
           setSession(null);
           setIsPasswordRecovery(false);
-        } else if (event === 'TOKEN_REFRESHED' && session) {
+        } else if ((event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session) {
           setSession(session);
         } else if (event === 'INITIAL_SESSION' && session?.user) {
           setSession(session);
@@ -271,6 +278,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Edit personal data. The profile is the one source of the name and the phone.
+  const updateProfile = async (data: {
+    fullName: string;
+    phone: string;
+  }): Promise<{ error: Error | null }> => {
+    const userId = session?.user?.id;
+    if (!userId) {
+      return { error: new Error('Inicia sesión para editar tus datos.') };
+    }
+    try {
+      const fullName = data.fullName.trim();
+      const phone = data.phone.trim();
+      // select() so that a row blocked by the access rules is noticed instead of ignored
+      const { data: rows, error: updateError } = await supabase
+        .from('profiles')
+        .update({ full_name: fullName, phone, updated_at: new Date().toISOString() })
+        .eq('id', userId)
+        .select('id');
+      if (updateError || !rows || rows.length === 0) {
+        console.error('Error updating profile:', updateError);
+        return { error: new Error('No se pudieron guardar tus datos. Intenta de nuevo.') };
+      }
+      setUser((prev) => (prev ? { ...prev, full_name: fullName, phone } : prev));
+      return { error: null };
+    } catch {
+      return { error: new Error('Error de conexión. Verifica tu conexión a internet.') };
+    }
+  };
+
+  // Change e-mail. The current password is checked first, like in changePassword.
+  const changeEmail = async (
+    newEmail: string,
+    currentPassword: string
+  ): Promise<{ error: Error | null }> => {
+    const currentEmail = session?.user?.email;
+    if (!currentEmail) {
+      return { error: new Error('Inicia sesión para cambiar tu correo.') };
+    }
+    try {
+      const { error: verifyError } = await supabase.auth.signInWithPassword({
+        email: currentEmail,
+        password: currentPassword,
+      });
+      if (verifyError) {
+        const message = verifyError.message.includes('Invalid login credentials')
+          ? 'La contraseña actual no es correcta.'
+          : getAuthErrorMessage(verifyError.message);
+        return { error: new Error(message) };
+      }
+      const { error: updateError } = await supabase.auth.updateUser(
+        { email: newEmail.trim() },
+        { emailRedirectTo: `${window.location.origin}/` }
+      );
+      if (updateError) {
+        return { error: new Error(getAuthErrorMessage(updateError.message)) };
+      }
+      return { error: null };
+    } catch {
+      return { error: new Error('Error de conexión. Verifica tu conexión a internet.') };
+    }
+  };
+
   // Sign out method
   const signOut = async () => {
     try {
@@ -327,6 +396,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signUp,
     signOut,
     changePassword,
+    updateProfile,
+    changeEmail,
     requestPasswordReset,
     isPasswordRecovery,
     updatePassword,
@@ -378,6 +449,16 @@ function getAuthErrorMessage(errorMessage: string): string {
   }
   if (errorMessage.includes('Password should be at least')) {
     return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  if (
+    errorMessage.includes('already been registered') ||
+    errorMessage.includes('email_exists') ||
+    errorMessage.includes('already registered')
+  ) {
+    return 'Ese correo ya está en uso por otra cuenta.';
+  }
+  if (errorMessage.includes('New email address should be different')) {
+    return 'El nuevo correo debe ser distinto al actual.';
   }
   if (errorMessage.includes('should be different from the old password')) {
     return 'La nueva contraseña debe ser distinta a la actual.';

@@ -376,7 +376,7 @@ Los valores también pueden estar en variables de entorno para producción, con 
 4. THE Sistema SHALL permitir asignar rol "administrador" solo a usuarios existentes mediante proceso seguro.
 5. WHEN un usuario intenta acceder a funcionalidad administrativa, THE Sistema SHALL verificar rol y denegar acceso si no es administrador.
 6. WHEN un administrador inicia sesión sin un destino específico, THE Sistema SHALL llevarlo al panel `/admin`; los clientes vuelven a donde estaban.
-7. THE Sistema SHALL mostrar un menú de usuario (barra superior) con acceso a foto de perfil, cambio de contraseña y cierre de sesión.
+7. THE Sistema SHALL mostrar un menú de usuario (barra superior) con acceso a foto de perfil, edición de perfil, cambio de contraseña y cierre de sesión.
 
 ---
 
@@ -485,6 +485,14 @@ La eliminación de datos debe cumplir con normativas de protección de datos apl
 2. THE Sistema SHALL ofrecer "Cambiar contraseña" en el menú de usuario y en el encabezado del panel de administración.
 3. WHEN el usuario cambia su contraseña, THE Sistema SHALL pedir la contraseña actual, verificarla, exigir una nueva de al menos 6 caracteres, distinta de la actual y confirmada.
 4. IF la contraseña actual es incorrecta, THE Sistema SHALL indicarlo en ese campo sin cambiar nada.
+5. THE Sistema SHALL ofrecer "Editar perfil" en el menú de usuario y en el encabezado del panel de administración, en una sola ventana con nombre completo, número de WhatsApp y correo electrónico (la contraseña tiene su propia ventana).
+6. THE Sistema SHALL empezar la ventana con los datos guardados del usuario y validar: nombre de al menos 3 y como máximo 100 caracteres; teléfono obligatorio con las mismas reglas del registro (9 dígitos que empiecen con 9 para Perú, 6 a 14 dígitos para otros países); correo con formato válido.
+7. THE Sistema SHALL NOT permitir dejar vacío el número de WhatsApp.
+8. WHEN el usuario cambia el nombre o el teléfono, THE Sistema SHALL guardarlos en su perfil (`profiles`), con el teléfono en formato internacional, sin tocar su rol; las reservas ya hechas conservan los datos con que se pidieron.
+9. WHEN el usuario cambia el correo, THE Sistema SHALL pedir la contraseña actual, verificarla y solicitar a Supabase el envío de un enlace de confirmación al correo nuevo; el correo actual SHALL seguir vigente hasta que se confirme, y la ventana SHALL informarlo e indicar si hay un cambio pendiente.
+10. IF el correo nuevo ya pertenece a otra cuenta, es igual al actual o se superó el límite de envíos, THE Sistema SHALL explicarlo en español junto al campo del correo.
+11. IF el nombre y el teléfono se guardaron pero el cambio de correo falló, THE Sistema SHALL decir qué sí se guardó.
+12. IF el usuario no cambió nada, THE Sistema SHALL decírselo sin enviar nada al servidor.
 
 ---
 

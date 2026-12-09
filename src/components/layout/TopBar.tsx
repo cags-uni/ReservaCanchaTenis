@@ -9,6 +9,7 @@ import Avatar from '@/components/common/Avatar';
 import ClubLogo from '@/components/common/ClubLogo';
 import AvatarModal from '@/components/common/AvatarModal';
 import ChangePasswordModal from '@/components/common/ChangePasswordModal';
+import EditProfileModal from '@/components/common/EditProfileModal';
 
 export { getInitials };
 
@@ -33,6 +34,7 @@ const TopBar: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -153,6 +155,16 @@ const TopBar: React.FC = () => {
                         className={MENU_ITEM}
                         onClick={() => {
                           setOpen(false);
+                          setProfileOpen(true);
+                        }}
+                      >
+                        Editar perfil
+                      </button>
+                      <button
+                        type="button"
+                        className={MENU_ITEM}
+                        onClick={() => {
+                          setOpen(false);
                           setPasswordOpen(true);
                         }}
                       >
@@ -194,6 +206,7 @@ const TopBar: React.FC = () => {
       </div>
       <AvatarModal isOpen={photoOpen} onClose={() => setPhotoOpen(false)} />
       <ChangePasswordModal isOpen={passwordOpen} onClose={() => setPasswordOpen(false)} />
+      {profileOpen && <EditProfileModal onClose={() => setProfileOpen(false)} />}
     </header>
   );
 };
