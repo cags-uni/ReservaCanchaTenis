@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getComprobantes: vi.fn(),
   getComprobanteUrl: vi.fn(),
   uploadComprobante: vi.fn(),
+  paymentInfo: vi.fn(),
   refresh: vi.fn(),
   hook: {
     reservations: [] as unknown[],
@@ -25,6 +26,10 @@ vi.mock('@/api/comprobantes', async (importOriginal) => ({
   getComprobantesByReservation: mocks.getComprobantes,
   getComprobanteUrl: mocks.getComprobanteUrl,
   uploadComprobante: mocks.uploadComprobante,
+}));
+vi.mock('@/hooks/usePaymentInfo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/usePaymentInfo')>()),
+  usePaymentInfo: (enabled: boolean) => mocks.paymentInfo(enabled),
 }));
 vi.mock('@/context/AuthContext', () => ({
   default: () => ({ user: { id: 'user-1', full_name: 'Juan P\u00e9rez' } }),
@@ -114,8 +119,8 @@ describe('MyReservationsPage', () => {
     mocks.getComprobantes.mockResolvedValue({});
     mocks.getComprobanteUrl.mockResolvedValue('https://signed.example/c.jpg');
     mocks.uploadComprobante.mockResolvedValue({ success: true });
+    mocks.paymentInfo.mockReturnValue({ info: null, loading: false, error: false });
   });
-
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
@@ -409,6 +414,61 @@ describe('MyReservationsPage', () => {
       mocks.hook.reservations = [...ALL, G, H];
       renderPage();
       expect(screen.getByText('Tienes 3 reservas confirmadas por pagar')).toBeInTheDocument();
+    });
+
+    describe('How to pay', () => {
+      const INFO = {
+        yapeNumber: '987654321',
+        plinNumber: '911222333',
+        yapeQrUrl: 'https://example.com/qr.png',
+        bankName: 'Banco de la Naci\u00f3n',
+        bankAccount: '123-4567890',
+        bankCci: '002-123-456789',
+        whatsappNumber: '51999888777',
+      };
+
+      it('shows the amount still to pay and the accounts of the club', () => {
+        mocks.paymentInfo.mockReturnValue({ info: INFO, loading: false, error: false });
+        // Only G (S/ 60) is confirmed and unpaid
+        mocks.hook.reservations = [A, B, D, E, F, G];
+        renderPage();
+
+        const section = screen.getByRole('region', { name: 'C\u00f3mo pagar' });
+        expect(within(section).getByText(/S\/\s*60\.00/)).toBeInTheDocument();
+        expect(within(section).getByText('987 654 321')).toBeInTheDocument();
+        expect(within(section).getByText('911 222 333')).toBeInTheDocument();
+        expect(within(section).getByAltText('C\u00f3digo QR de Yape')).toHaveAttribute('src', 'https://example.com/qr.png');
+        expect(within(section).getByText('123-4567890')).toBeInTheDocument();
+      });
+
+      it('adds up every reservation that still needs a comprobante', () => {
+        mocks.paymentInfo.mockReturnValue({ info: INFO, loading: false, error: false });
+        // C (S/ 40), G (S/ 60) and H (S/ 40, its comprobante was rejected)
+        mocks.hook.reservations = [...ALL, G, H];
+        renderPage();
+        const section = screen.getByRole('region', { name: 'C\u00f3mo pagar' });
+        expect(within(section).getByText(/S\/\s*140\.00/)).toBeInTheDocument();
+        expect(section).toHaveTextContent('(3 reservas)');
+      });
+
+      it('asks for the accounts only while there is something to pay', () => {
+        mocks.hook.reservations = [A, B, D, E, F]; // nothing confirmed and unpaid
+        renderPage();
+        expect(mocks.paymentInfo).toHaveBeenCalledWith(false);
+        expect(screen.queryByRole('region', { name: 'C\u00f3mo pagar' })).not.toBeInTheDocument();
+
+        cleanup();
+        mocks.paymentInfo.mockClear();
+        mocks.hook.reservations = [A, B, D, E, F, G];
+        renderPage();
+        expect(mocks.paymentInfo).toHaveBeenCalledWith(true);
+      });
+
+      it('does not show it for reservations whose comprobante is already in review', () => {
+        mocks.hook.reservations = [F]; // voucher_received
+        renderPage();
+        expect(screen.queryByRole('region', { name: 'C\u00f3mo pagar' })).not.toBeInTheDocument();
+      });
     });
 
     it('marks a rejected comprobante and shows why', async () => {

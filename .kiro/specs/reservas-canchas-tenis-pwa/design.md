@@ -94,7 +94,8 @@ src/
 │   └── settings/      SettingsPanel, FareRangesManager, ContactConfig
 ├── context/           AuthContext, SettingsContext, OfflineContext, ToastContext
 ├── hooks/             useBookingSelection, useOccupiedSlots, useBlockedSlots, usePendingCount,
-│                      useMediaQuery, useUserReservations, useAdminReservations, useFareRanges, ...
+│                      useMediaQuery, usePaymentInfo, useUserReservations, useAdminReservations,
+│                      useFareRanges, ...
 ├── lib/               supabase, dateUtils, phone, whatsappUtils, currencyUtils, club, payments, ...
 ├── api/               reservation, comprobantes, avatar, auditLog, settings
 ├── utils/             databaseErrors, errorLogging, validation
@@ -132,11 +133,11 @@ Tables are read and written through the Supabase REST API under RLS. The operati
 
 Administrator operations in `src/api/reservation.ts` go through the table under RLS and write the audit log: `confirmReservation` and `rejectReservation` (only while pending), `cancelReservationAsAdmin` (pending, confirmed or paid, never a block; saves the reason and logs `CANCELLED`), `confirmPayment`, `rejectComprobante`, `rejectPayment`, and `markClientNotified(ids, 'confirmation' | 'payment')`, which stores the date the client was told.
 
-Storage buckets: `comprobantes` (private, images, 5 MB, one folder per user; read by owner and admin) and `avatars` (public read, 2 MB, write by owner).
+Storage buckets: `comprobantes` (private, images, 5 MB, one folder per user; read by owner and admin), `avatars` (public read, 2 MB, write by owner) and `public` (public read, 2 MB, write by administrators only; holds the Yape QR code, migration 11).
 
 ## Data Models
 
-### Database schema (cumulative result of migrations 0000-0010)
+### Database schema (cumulative result of migrations 0000-0012)
 
 ```sql
 CREATE TYPE reservation_status AS ENUM ('pending_confirmation', 'confirmed', 'rejected', 'paid');
@@ -211,7 +212,7 @@ CREATE TABLE reservation_audit_log (
 );
 ```
 
-Row Level Security is enabled on every table. Clients read their own reservations and comprobantes; administrators read and write everything; the public reads only the club contact settings and the anonymous `get_occupied_slots` result. The client UPDATE policy on `reservations` was removed (migration 07): clients change their reservations only through the functions above.
+Row Level Security is enabled on every table. Clients read their own reservations and comprobantes; administrators read and write everything; the public reads only the club contact settings, and signed-in users also read the payment keys (Yape, Plin, QR, bank; migration 12) and the anonymous `get_occupied_slots` result. The client UPDATE policy on `reservations` was removed (migration 07): clients change their reservations only through the functions above.
 
 There is no `customer_email` column: the app never asks for an email in a reservation.
 
@@ -252,13 +253,14 @@ The first matching row wins, so each reservation has exactly one displayed statu
 ### Client
 - **Calendar (`/`)**: month navigation with a month popover (`MonthCalendar`), court filter, one-hour blocks shown as ranges, multi-block selection kept in `sessionStorage` (`useBookingSelection`), link to "Mis reservas" when signed in.
 - **Summary (`/reservation`)**: list of selected blocks with total. Name and WhatsApp come from the profile (`profiles.phone`, filled at sign-up by migration 08). The phone uses `PhoneField` (country code, Peru default) and is stored as `+<dial><number>`. One reservation per block; blocks taken meanwhile are reported.
-- **Mis reservas**: upcoming and past reservations, payment instructions for confirmed unpaid ones, comprobante upload (`UploadComprobanteModal`, one file for one or several reservations), cancel with reason.
+- **Mis reservas**: upcoming and past reservations, a "Cómo pagar" block (`PaymentInstructions`, fed by `usePaymentInfo`) while something is left to pay: the total, then Yape with its QR, Plin and the bank data the club filled in, with copy buttons and a WhatsApp link to the club; it asks for the accounts only when there is something to pay, and not at all otherwise; comprobante upload (`UploadComprobanteModal`, one file for one or several reservations), cancel with reason.
 
 ### Administrator
 - **Reservas por Confirmar (`PendingRequests`)**: pending reservations without block rows, grouped by client (key: `user_id`, or phone and name). Confirm or reject one block or all of a client. One query returns the pending requests and the confirmed ones whose `confirmation_notified_at` is empty. A confirmed request moves from the pending list to a green "confirmed" box inside the same client card. The WhatsApp button appears only when that box has items and builds the message with all of them. Opening WhatsApp changes nothing; "Mensaje Enviado" calls `markClientNotified` for that client's confirmed requests and reloads the list. The box therefore survives reloads and other devices.
 - **Pagos (`PaymentManagement`)**: confirmed reservations (not pending, not blocks; rejected payments stay), default range -30/+60 days plus every comprobante waiting for review. Statistics, filters, actions (mark received, confirm, reject comprobante, reject reservation). Below 768 px (`useMediaQuery('(max-width: 767px)')`) it renders one card per payment instead of the table; both layouts share `renderActions`, `renderComprobante` and the "Escribir al cliente" button. A "Pagos confirmados" panel, fed by its own query (paid, not cancelled, `payment_notified_at` empty, not a block; no date range), shows one thank-you WhatsApp button per client until "Mensaje Enviado" is pressed. `ClientMessageModal` writes about a payment: template select (unpaid, rejected, partial, own text), editable text, checklist of the client's reservations, live preview, `WhatsAppButton`. CSV export writes the hour as a range.
 - **Calendar (`AdminCalendar`)**: monthly grid, up to three events per day, day detail from 07:00 to 22:00; filters by court and displayed status apply to both; events and rows are sorted with `byHourThenCourt`; hours are shown as ranges (`formatHourRange12`).
 - **Cancelling**: in the calendar detail, "Cancelar" appears for pending reservations and for confirmed or paid ones that have not finished (`canCancel`); it asks for a reason, warns when the payment was already confirmed (the app does not refund), and calls `cancelReservationAsAdmin`. The client sees the reason in "Mis reservas".
+- **Configuración (`SettingsPanel`)**: five tabs. Canchas (activate, rename, add), Horarios, **Tarifas** (`FareRangesManager`: create, edit and delete fare ranges, no overlaps; one fare per hour range for both courts, as `fare_ranges` has no court column), **Contacto** (`ContactConfig`: club data, payment accounts with the Yape QR, social networks, club WhatsApp and opening hours; saves to `settings`; the club name is shown read-only) and General. The club WhatsApp, social links and opening hours reach the top bar through `SettingsContext`.
 - **Usuarios (`UserManagement`)**: opens on the administrators (filter default `administrator`) and loads only them; the filter also offers clients and all, and a search box (300 ms pause) matches name, e-mail or phone. 20 users per page. Table on wide screens, cards under 768 px. Each row has "Hacer administrador" or "Quitar administrador" with a confirmation dialog; the button on the own row is disabled. The list comes from `admin_list_users` through `src/api/users.ts`, which turns the database's error codes (`not_authorized`, `cannot_demote_self`, `last_admin`, ...) into Spanish messages. After a change the list is reloaded, and goes back a page if the current one became empty. `admin_set_user_role` takes an advisory lock, so two role changes cannot run at once and leave no administrator. The audit entry has no reservation (`reservation_id` is null) and keeps the name and e-mail of the affected user in `reason`. RLS reads the role from the database on every query, so a demoted user loses access to data immediately; `AuthContext` only learns the new role on the next load of the profile.
 - **Account**: `ChangePasswordModal` (checks the current password with `signInWithPassword`, then `updateUser`), `AvatarModal` and `EditProfileModal`, all in `TopBar` and in the admin header. `EditProfileModal` is mounted only while open, so it starts from the saved data each time. It edits the name (3 to 100 characters), the WhatsApp number (required, same validation and `PhoneField` as the registration) and the e-mail. Name and phone go through `AuthContext.updateProfile`, which updates the user's own row in `profiles` (the existing policy lets a user update their row while keeping their role; `select('id')` detects a row blocked by the policy) and updates the user held in memory. A new e-mail goes through `AuthContext.changeEmail`: it verifies the current password, then `updateUser({ email }, { emailRedirectTo })`; Supabase sends the confirmation link and keeps the old e-mail until it is confirmed. The pending address (`session.user.new_email`) is shown in the dialog, and `AuthContext` refreshes the session on the `USER_UPDATED` event. The profile has no e-mail column: the e-mail lives only in Supabase Auth.
 
@@ -311,7 +313,8 @@ Skeletons appear on the first load; the administrator dashboard does not replace
 4b. **Cancelling a paid reservation.** It is allowed, with a warning, but the money is settled outside the app. The paid amount still counts in "Total Recaudado" of Pagos.
 5. **Phone in the profile.** The profile is the only source of the user's phone. The trigger `handle_new_user` (migration 08) copies the phone given at registration into `profiles.phone` (international format only); profiles created before it were completed by hand. A user who registered without a phone has an empty field in the reservation form. No screen lets a user change the phone yet.
 6. **Reservation page client.** The reservation summary requires a session; the selection survives only for the browser session.
-7. **Settings screens that are built but not reachable.** `ContactConfig` (Yape and Plin numbers, address, social links, club WhatsApp) and `FareRangesManager` (fare ranges) exist with their tests, but no screen mounts them: Configuración has only the tabs Canchas, Horarios and General. Until they are added as tabs, those values are changed in the database. Requirements 17 and 18 depend on them.
+7. **Payment account formats are not validated.** The Contacto tab stores numbers as typed. (Requirement 18.)
+8. **Fare ranges cannot be switched off.** The list offers edit and delete; the active flag exists in the table but has no control (requirement 17.5).
 
 ## Correctness Properties
 

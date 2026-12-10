@@ -25,6 +25,9 @@ const mocks = vi.hoisted(() => {
 vi.mock('@/lib/supabase', () => ({
   supabase: { from: mocks.from },
 }));
+// The two screens that live in their own tabs have their own tests; here only that they are shown
+vi.mock('./FareRangesManager', () => ({ default: () => <div>Pantalla de tarifas</div> }));
+vi.mock('./ContactConfig', () => ({ default: () => <div>Pantalla de contacto</div> }));
 
 const { courtsTable, settingsTable } = mocks;
 
@@ -124,9 +127,42 @@ describe('SettingsPanel', () => {
     });
   });
 
-  describe('Tab Navigation', () => {
-    it('renders three tabs: Canchas, Horarios, General', async () => {
+  describe('Tarifas and Contacto tabs', () => {
+    it('shows the fare ranges screen in the Tarifas tab', async () => {
       await renderPanel();
+      expect(screen.queryByText('Pantalla de tarifas')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Tarifas' }));
+      expect(await screen.findByText('Pantalla de tarifas')).toBeInTheDocument();
+      expect(screen.queryByText('Gesti\u00f3n de Canchas')).not.toBeInTheDocument();
+    });
+
+    it('shows the contact screen in the Contacto tab', async () => {
+      await renderPanel();
+      expect(screen.queryByText('Pantalla de contacto')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Contacto' }));
+      expect(await screen.findByText('Pantalla de contacto')).toBeInTheDocument();
+    });
+
+    it('goes back to the other tabs', async () => {
+      await renderPanel();
+      fireEvent.click(screen.getByRole('button', { name: 'Tarifas' }));
+      await screen.findByText('Pantalla de tarifas');
+      fireEvent.click(screen.getByRole('button', { name: 'Canchas' }));
+      expect(await screen.findByText('Gesti\u00f3n de Canchas')).toBeInTheDocument();
+      expect(screen.queryByText('Pantalla de tarifas')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Tab Navigation', () => {
+    it('renders five tabs: Canchas, Horarios, Tarifas, Contacto, General', async () => {
+      await renderPanel();
+      expect(
+        within(screen.getByRole('navigation', { name: 'Tabs' }))
+          .getAllByRole('button')
+          .map((b) => b.textContent?.trim())
+      ).toEqual(['Canchas', 'Horarios', 'Tarifas', 'Contacto', 'General']);
       expect(screen.getByRole('button', { name: 'Canchas' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Horarios' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'General' })).toBeInTheDocument();

@@ -6,6 +6,8 @@ import { getComprobantesByReservation, type PaymentComprobante } from '@/api/com
 import useAuth from '@/context/AuthContext';
 import ComprobanteGallery from '@/components/common/ComprobanteGallery';
 import UploadComprobanteModal from '@/components/reservation/UploadComprobanteModal';
+import PaymentInstructions from '@/components/reservation/PaymentInstructions';
+import { usePaymentInfo } from '@/hooks/usePaymentInfo';
 import { canUploadComprobante, needsComprobante } from '@/lib/payments';
 import { Alert, Modal, Skeleton } from '@/components';
 import { isSlotInPast } from '@/lib/dateUtils';
@@ -469,10 +471,18 @@ const MyReservationsPage: React.FC = () => {
         .sort(byDateAsc),
     [reservations]
   );
-  const unpaidCount = useMemo(
-    () => reservations.filter((r) => !isCancelled(r) && needsComprobante(r)).length,
+  const unpaid = useMemo(
+    () => reservations.filter((r) => !isCancelled(r) && needsComprobante(r)),
     [reservations]
   );
+  const unpaidCount = unpaid.length;
+  const unpaidTotal = useMemo(() => unpaid.reduce((sum, r) => sum + r.price, 0), [unpaid]);
+  // Where to pay: asked only while something is left to pay
+  const {
+    info: paymentInfo,
+    loading: paymentLoading,
+    error: paymentFailed,
+  } = usePaymentInfo(Boolean(user) && unpaidCount > 0);
 
   const visible = buckets[filter];
   const total = useMemo(() => visible.reduce((sum, r) => sum + r.price, 0), [visible]);
@@ -566,6 +576,15 @@ const MyReservationsPage: React.FC = () => {
                     Subir comprobante
                   </button>
                 </div>
+              )}
+              {user && unpaidCount > 0 && (
+                <PaymentInstructions
+                  amount={unpaidTotal}
+                  count={unpaidCount}
+                  info={paymentInfo}
+                  loading={paymentLoading}
+                  failed={paymentFailed}
+                />
               )}
 
               <div role="tablist" aria-label="Filtrar reservas" className="mb-4 flex gap-2 overflow-x-auto pb-1">

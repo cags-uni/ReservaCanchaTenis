@@ -23,26 +23,8 @@ export default function useFareRanges() {
 
   useEffect(() => { fetchFareRanges(); }, [fetchFareRanges]);
 
-  const getPriceForHour = useCallback((hour: number, courtId?: number): number => {
-    // First try to find a court-specific fare
-    if (courtId !== undefined) {
-      const courtRange = fareRanges.find((r) =>
-        r.court_id === courtId &&
-        hour >= r.start_hour &&
-        hour < r.end_hour
-      );
-      if (courtRange) return courtRange.price;
-
-      // Fall back to global fare
-      const globalRange = fareRanges.find((r) =>
-        r.court_id === null &&
-        hour >= r.start_hour &&
-        hour < r.end_hour
-      );
-      if (globalRange) return globalRange.price;
-    }
-
-    // Default: find any fare range (for backwards compatibility)
+  // One fare per hour range, the same for every court
+  const getPriceForHour = useCallback((hour: number): number => {
     const range = fareRanges.find((r) => hour >= r.start_hour && hour < r.end_hour);
     return range?.price || 0;
   }, [fareRanges]);

@@ -8,7 +8,7 @@ import { CLUB_NAME } from '@/lib/club';
 // storage  -> storage.from('public').upload(path, file, opts) / getPublicUrl(path)
 const mocks = vi.hoisted(() => {
   const settingsTable = { select: vi.fn(), upsert: vi.fn() };
-  const bucket = { upload: vi.fn(), getPublicUrl: vi.fn() };
+  const bucket = { upload: vi.fn(), getPublicUrl: vi.fn(), remove: vi.fn() };
   return {
     settingsTable,
     bucket,
@@ -63,6 +63,7 @@ describe('ContactConfig', () => {
     settingsTable.select.mockResolvedValue({ data: savedSettings, error: null });
     settingsTable.upsert.mockResolvedValue({ error: null });
     bucket.upload.mockResolvedValue({ error: null });
+    bucket.remove.mockResolvedValue({ error: null });
     bucket.getPublicUrl.mockReturnValue({ data: { publicUrl: 'https://example.com/new-qr.png' } });
   });
 
@@ -189,7 +190,7 @@ describe('ContactConfig', () => {
     });
 
     it('removes the QR image', () => {
-      fireEvent.click(screen.getByRole('button', { name: '\u00d7' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar QR' }));
       expect(screen.queryByAltText('QR Yape')).not.toBeInTheDocument();
     });
   });
@@ -338,6 +339,125 @@ describe('ContactConfig', () => {
     });
   });
 
+  describe('Old QR files', () => {
+    const BASE = 'https://abc.supabase.co/storage/v1/object/public/public';
+    const OLD = `${BASE}/payment-qrcodes/yape_qr_url_1.png`;
+    const withSavedQr = (url: string) =>
+      settingsTable.select.mockResolvedValue({
+        data: savedSettings.map((s) => (s.key === 'yape_qr_url' ? { ...s, value: url } : s)),
+        error: null,
+      });
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+    const upload = async (user: ReturnType<typeof userEvent.setup>, name = 'qr.png') => {
+      openSection('Cuentas de Pago');
+      await user.upload(screen.getByLabelText('Subir QR'), new File(['png'], name, { type: 'image/png' }));
+      await screen.findByText('Imagen subida correctamente');
+    };
+
+    it('deletes the QR it replaced once the new one is saved', async () => {
+      const user = userEvent.setup();
+      withSavedQr(OLD);
+      bucket.getPublicUrl.mockReturnValue({ data: { publicUrl: `${BASE}/payment-qrcodes/yape_qr_url_2.png` } });
+      await renderConfig();
+      await upload(user);
+      expect(bucket.remove).not.toHaveBeenCalled(); // nothing is deleted before saving
+
+      save();
+      await screen.findByText('Configuraci\u00f3n guardada correctamente');
+      expect(bucket.remove).toHaveBeenCalledTimes(1);
+      expect(bucket.remove).toHaveBeenCalledWith(['payment-qrcodes/yape_qr_url_1.png']);
+      expect(settingsTable.upsert.mock.calls[0][0]).toEqual(
+        expect.arrayContaining([{ key: 'yape_qr_url', value: `${BASE}/payment-qrcodes/yape_qr_url_2.png` }])
+      );
+    });
+
+    it('also deletes the files uploaded and given up before saving', async () => {
+      const user = userEvent.setup();
+      withSavedQr(OLD);
+      bucket.getPublicUrl
+        .mockReturnValueOnce({ data: { publicUrl: `${BASE}/payment-qrcodes/yape_qr_url_2.png` } })
+        .mockReturnValueOnce({ data: { publicUrl: `${BASE}/payment-qrcodes/yape_qr_url_3.png` } });
+      await renderConfig();
+      await upload(user, 'uno.png');
+      await user.upload(screen.getByLabelText('Subir QR'), new File(['png'], 'dos.png', { type: 'image/png' }));
+      await waitFor(() => expect(screen.getByAltText('QR Yape')).toHaveAttribute('src', expect.stringContaining('_3.png')));
+
+      save();
+      await screen.findByText('Configuraci\u00f3n guardada correctamente');
+      const removed = bucket.remove.mock.calls[0][0] as string[];
+      expect(removed.sort()).toEqual(['payment-qrcodes/yape_qr_url_1.png', 'payment-qrcodes/yape_qr_url_2.png']);
+    });
+
+    it('deletes the QR that was taken off once the change is saved', async () => {
+      withSavedQr(OLD);
+      await renderConfig();
+      openSection('Cuentas de Pago');
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar QR' }));
+      expect(bucket.remove).not.toHaveBeenCalled();
+
+      save();
+      await screen.findByText('Configuraci\u00f3n guardada correctamente');
+      expect(bucket.remove).toHaveBeenCalledWith(['payment-qrcodes/yape_qr_url_1.png']);
+      expect(settingsTable.upsert.mock.calls[0][0]).toEqual(
+        expect.arrayContaining([{ key: 'yape_qr_url', value: null }])
+      );
+    });
+
+    it('keeps the file when the QR does not change', async () => {
+      withSavedQr(OLD);
+      await renderConfig();
+      save();
+      await screen.findByText('Configuraci\u00f3n guardada correctamente');
+      expect(bucket.remove).not.toHaveBeenCalled();
+    });
+
+    it('does not touch an address that was not uploaded from here', async () => {
+      // The default saved QR is https://example.com/qr.png, outside the bucket
+      const user = userEvent.setup();
+      await renderConfig();
+      await upload(user);
+      save();
+      await screen.findByText('Configuraci\u00f3n guardada correctamente');
+      expect(bucket.remove).not.toHaveBeenCalled();
+    });
+
+    it('does not touch files outside its folder', async () => {
+      withSavedQr(`${BASE}/avatars-copy/other.png`);
+      await renderConfig();
+      openSection('Cuentas de Pago');
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar QR' }));
+      save();
+      await screen.findByText('Configuraci\u00f3n guardada correctamente');
+      expect(bucket.remove).not.toHaveBeenCalled();
+    });
+
+    it('deletes nothing when saving fails', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      withSavedQr(OLD);
+      settingsTable.upsert.mockResolvedValue({ error: new Error('boom') });
+      await renderConfig();
+      openSection('Cuentas de Pago');
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar QR' }));
+      save();
+      expect(await screen.findByText('Error al guardar la configuraci\u00f3n')).toBeInTheDocument();
+      expect(bucket.remove).not.toHaveBeenCalled();
+      consoleError.mockRestore();
+    });
+
+    it('still saves when the old file cannot be deleted', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      withSavedQr(OLD);
+      bucket.remove.mockResolvedValue({ error: { message: 'denied' } });
+      await renderConfig();
+      openSection('Cuentas de Pago');
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar QR' }));
+      save();
+      expect(await screen.findByText('Configuraci\u00f3n guardada correctamente')).toBeInTheDocument();
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+    });
+  });
+
   describe('QR Code Upload', () => {
     const uploadFile = async (file: File) => {
       const user = userEvent.setup();
@@ -358,6 +478,34 @@ describe('ContactConfig', () => {
 
       expect(await screen.findByText('Imagen subida correctamente')).toBeInTheDocument();
       expect(screen.getByAltText('QR Yape')).toHaveAttribute('src', 'https://example.com/new-qr.png');
+    });
+
+    it('refuses a file that is not JPG, PNG or WEBP, without uploading it', async () => {
+      const user = userEvent.setup({ applyAccept: false });
+      await renderConfig();
+      openSection('Cuentas de Pago');
+      await user.upload(screen.getByLabelText('Subir QR'), new File(['gif'], 'qr.gif', { type: 'image/gif' }));
+      expect(await screen.findByText('La imagen debe ser JPG, PNG o WEBP.')).toBeInTheDocument();
+      expect(bucket.upload).not.toHaveBeenCalled();
+    });
+
+    it('refuses a file over 2 MB and says so, without uploading it', async () => {
+      const big = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'qr.png', { type: 'image/png' });
+      await uploadFile(big);
+      expect(await screen.findByText('La imagen pesa m\u00e1s de 2 MB. Elige una m\u00e1s liviana.')).toBeInTheDocument();
+      expect(bucket.upload).not.toHaveBeenCalled();
+    });
+
+    it('accepts a file of exactly 2 MB', async () => {
+      const exact = new File([new Uint8Array(2 * 1024 * 1024)], 'qr.webp', { type: 'image/webp' });
+      await uploadFile(exact);
+      await waitFor(() => expect(bucket.upload).toHaveBeenCalledTimes(1));
+    });
+
+    it('offers only the formats the bucket accepts', async () => {
+      await renderConfig();
+      openSection('Cuentas de Pago');
+      expect(screen.getByLabelText('Subir QR')).toHaveAttribute('accept', 'image/jpeg,image/png,image/webp');
     });
 
     it('shows an error when the upload fails', async () => {

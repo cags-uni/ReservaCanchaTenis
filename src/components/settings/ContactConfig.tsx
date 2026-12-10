@@ -1,10 +1,17 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import Button from '../common/Button';
 import Card from '../common/Card';
 import Alert, { AlertType } from '../common/Alert';
 import { generateDirectWhatsAppLink } from '@/lib/whatsappUtils';
 import { CLUB_NAME } from '@/lib/club';
+import { publicObjectPath } from '@/lib/storage';
+
+/** Bucket and folder of the Yape QR, and what the bucket accepts (migration 11). */
+const QR_BUCKET = 'public';
+const QR_FOLDER = 'payment-qrcodes/';
+const QR_MAX_BYTES = 2 * 1024 * 1024;
+const QR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 interface ContactSettings {
   // Business information
@@ -61,6 +68,9 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
   const [alert, setAlert] = useState<{ type: AlertType; message: string } | null>(null);
   const [activeSection, setActiveSection] = useState<string>('business');
   const [previewMode, setPreviewMode] = useState(false);
+  // The QR that is saved, and the ones uploaded since: when another one is saved, the old files go
+  const savedQrUrl = useRef('');
+  const uploadedQrUrls = useRef<string[]>([]);
 
   // club_name is not saved: it comes from the environment
   const settingsKeys = (Object.keys(defaultSettings) as (keyof ContactSettings)[]).filter(
@@ -81,6 +91,8 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
       });
 
       setSettings(loadedSettings);
+      savedQrUrl.current = loadedSettings.yape_qr_url;
+      uploadedQrUrls.current = [];
       onPreviewUpdate?.(loadedSettings);
     } catch (err) {
       console.error('Error loading settings:', err);
@@ -101,6 +113,29 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
     }
   };
 
+  /**
+   * Once a QR is saved, the files it replaced are no longer needed: the one that was saved before
+   * and the ones uploaded in between. Only files this screen put in its own folder are touched,
+   * never an address typed by hand. A failure here does not matter to the administrator.
+   */
+  const removeReplacedQrFiles = async (finalUrl: string) => {
+    const paths = new Set<string>();
+    for (const url of [savedQrUrl.current, ...uploadedQrUrls.current]) {
+      if (!url || url === finalUrl) continue;
+      const path = publicObjectPath(url, QR_BUCKET);
+      if (path && path.startsWith(QR_FOLDER)) paths.add(path);
+    }
+    savedQrUrl.current = finalUrl;
+    uploadedQrUrls.current = [];
+    if (paths.size === 0) return;
+    try {
+      const { error } = await supabase.storage.from(QR_BUCKET).remove([...paths]);
+      if (error) console.warn('Could not remove the old QR files:', error);
+    } catch (err) {
+      console.warn('Could not remove the old QR files:', err);
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setAlert(null);
@@ -112,7 +147,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
 
       const { error } = await supabase.from('settings').upsert(operations, { onConflict: 'key' });
       if (error) throw error;
-
+      await removeReplacedQrFiles(settings.yape_qr_url);
       setAlert({ type: 'success', message: 'Configuración guardada correctamente' });
     } catch (err) {
       console.error('Error saving settings:', err);
@@ -123,11 +158,19 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
   };
 
   const handleFileUpload = async (file: File, field: 'yape_qr_url') => {
+    if (!QR_TYPES.includes(file.type)) {
+      setAlert({ type: 'error', message: 'La imagen debe ser JPG, PNG o WEBP.' });
+      return;
+    }
+    if (file.size > QR_MAX_BYTES) {
+      setAlert({ type: 'error', message: 'La imagen pesa más de 2 MB. Elige una más liviana.' });
+      return;
+    }
     setUploading(field);
     try {
       const fileExt = file.name.split('.').pop();
       const fileName = `${field}_${Date.now()}.${fileExt}`;
-      const filePath = `payment-qrcodes/${fileName}`;
+      const filePath = `${QR_FOLDER}${fileName}`;
 
       const { error: uploadError } = await supabase.storage
         .from('public')
@@ -136,6 +179,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
       if (uploadError) throw uploadError;
 
       const { data } = supabase.storage.from('public').getPublicUrl(filePath);
+      uploadedQrUrls.current.push(data.publicUrl);
       handleChange(field, data.publicUrl);
       setAlert({ type: 'success', message: 'Imagen subida correctamente' });
     } catch (err) {
@@ -233,6 +277,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
                   />
                   <button
                     type="button"
+                    aria-label="Quitar QR"
                     className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-sm"
                     onClick={() => handleChange('yape_qr_url', '')}
                   >
@@ -243,7 +288,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
               <div className="flex-1">
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   className="hidden"
                   id="yape-qr-upload"
                   onChange={(e) => {
@@ -261,7 +306,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
                   {uploading === 'yape_qr_url' ? 'Subiendo...' : 'Subir QR'}
                 </label>
                 <p className="text-sm text-gray-500 mt-1">
-                  Formatos: JPG, PNG. Tamaño máximo: 2MB
+                  Formatos: JPG, PNG o WEBP. Tamaño máximo: 2 MB. Se publica al guardar los cambios.
                 </p>
               </div>
             </div>

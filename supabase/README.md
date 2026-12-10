@@ -15,6 +15,8 @@ This directory contains all Supabase database migrations and configurations for 
 | `migrations/20240101000008_profile_phone_on_signup.sql` | `handle_new_user` copies the phone given at registration into `profiles.phone` | - |
 | `migrations/20240101000009_client_notified_flags.sql` | `reservations.confirmation_notified_at` and `payment_notified_at`: the WhatsApp messages the administrator still has to send | - |
 | `migrations/20240101000010_admin_user_management.sql` | `admin_list_users` and `admin_set_user_role`: list users and turn them into administrators (or back) from the panel | - |
+| `migrations/20240101000011_public_assets_bucket.sql` | Public `public` storage bucket (administrators upload): the Yape QR code of the Contacto tab | - |
+| `migrations/20240101000012_payment_info_for_clients.sql` | Signed-in users can read the payment keys of `settings` (Yape, Plin, QR, bank), so a client sees where to pay | - |
 | `verify_schema.sql` | Verification script to check schema integrity | - |
 
 ## Setup Instructions

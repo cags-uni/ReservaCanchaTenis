@@ -37,7 +37,6 @@ export interface FareRange {
   start_hour: number;
   end_hour: number;
   price: number;
-  court_id: number | null; // null = applies to all courts
   is_active: boolean;
   created_at: string;
 }
@@ -155,7 +154,6 @@ export interface FareRangeFormData {
   start_hour: number;
   end_hour: number;
   price: number;
-  court_id: number | null;
   is_active: boolean;
 }
 

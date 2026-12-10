@@ -131,14 +131,17 @@ No hay límite de bloques por solicitud. Cada bloque se gestiona independienteme
 
 #### Criterios de Aceptación
 
-1. WHEN una reserva está confirmada y sin pago, THE Sistema SHALL mostrar en "Mis reservas" las instrucciones de pago con el monto a pagar.
-2. THE Sistema SHALL mostrar los datos de contacto configurados para Yape y Plin.
-3. THE Sistema SHALL incluir el número de WhatsApp del club para consultas.
-4. WHEN los datos de pago cambian en configuración, THE Sistema SHALL actualizar las instrucciones mostradas.
+1. WHILE el cliente tenga reservas confirmadas que aún necesitan comprobante (sin pago, o con el comprobante rechazado), THE Sistema SHALL mostrar en "Mis reservas" el bloque "Cómo pagar" con el monto total a pagar y cuántas reservas cubre.
+2. THE Sistema SHALL mostrar en ese bloque solo los medios de pago que el club configuró: Yape (número y código QR), Plin (número) y transferencia bancaria (banco, cuenta y CCI), con un botón para copiar cada número.
+3. IF el club no configuró ningún medio de pago, THE Sistema SHALL indicarlo y ofrecer escribirle por WhatsApp.
+4. THE Sistema SHALL incluir un enlace de WhatsApp al club para consultas sobre el pago, cuando el número del club es válido.
+5. WHEN el administrador cambia los datos de pago, THE Sistema SHALL mostrar los datos nuevos la próxima vez que el cliente abra "Mis reservas".
+6. THE Sistema SHALL NOT mostrar el bloque para reservas cuyo comprobante está en revisión, ya pagadas o canceladas.
+7. THE Sistema SHALL permitir leer las cuentas de pago solo a usuarios con sesión iniciada; los visitantes no las ven.
 
 #### Notas de Implementación
 
-Los datos de pago se leen de la tabla `settings` (claves yape_number, plin_number, whatsapp_number); la política "Public can read club contact info" expone solo los datos de contacto del club.
+Los datos se leen de la tabla `settings` (claves yape_number, plin_number, yape_qr_url, bank_name, bank_account_number, bank_cci y whatsapp_number) con el hook `usePaymentInfo`, que solo consulta mientras haya algo por pagar. La política "Signed-in users can read payment info" (migración 12) deja leer esas claves de pago a los usuarios con sesión; la política "Public can read club contact info" expone solo los datos de contacto del club al público.
 
 ---
 
@@ -334,7 +337,7 @@ El estado de pago es independiente del estado de reserva. Una reserva puede esta
 
 #### Criterios de Aceptación
 
-1. WHEN el administrador accede a configuración de tarifas, THE Sistema SHALL mostrar lista de rangos horarios configurados.
+1. WHEN el administrador abre la pestaña "Tarifas" de Configuración, THE Sistema SHALL mostrar la lista de rangos horarios configurados, ordenados por hora de inicio.
 2. THE Sistema SHALL permitir crear nuevos rangos con campos: hora inicio, hora fin, precio por hora.
 3. WHEN se crea un rango, THE Sistema SHALL validar que no exista superposición con rangos existentes activos.
 4. IF se detecta superposición, THE Sistema SHALL rechazar la operación y notificar al administrador.
@@ -343,7 +346,7 @@ El estado de pago es independiente del estado de reserva. Una reserva puede esta
 
 #### Notas de Implementación
 
-Los rangos pueden ser: 07:00-12:00 precio regular, 12:00-17:00 precio medio, 17:00-22:00 precio premium.
+Los rangos pueden ser: 07:00-12:00 precio regular, 12:00-17:00 precio medio, 17:00-22:00 precio premium. La tarifa es la misma para las dos canchas: la tabla `fare_ranges` no distingue cancha. La pantalla permite crear, editar y eliminar rangos; el criterio 5 (activar o desactivar sin eliminar) aún no tiene control en la pantalla.
 
 ---
 
@@ -353,14 +356,17 @@ Los rangos pueden ser: 07:00-12:00 precio regular, 12:00-17:00 precio medio, 17:
 
 #### Criterios de Aceptación
 
-1. WHEN el administrador accede a configuración, THE Sistema SHALL permitir editar: número de Yape, número de Plin, número de WhatsApp del club.
-2. THE Sistema SHALL validar formato de números de teléfono (9 dígitos para Perú).
-3. WHEN los datos se guardan, THE Sistema SHALL actualizar inmediatamente las instrucciones en el frontend.
-4. THE Sistema SHALL almacenar estos valores en tabla de configuración accesible solo para administradores.
+1. WHEN el administrador abre la pestaña "Contacto" de Configuración, THE Sistema SHALL permitir editar: datos del club (dirección, teléfono, correo), cuentas de pago (Yape con su código QR, Plin y cuenta bancaria), redes sociales, número de WhatsApp del club y horarios de atención.
+2. THE Sistema SHALL mostrar el nombre del club solo como información (Requisito 28).
+3. THE Sistema SHALL permitir subir el código QR de Yape como imagen (JPG, PNG o WEBP de hasta 2 MB) al bucket público `public`, que solo un administrador puede modificar, y SHALL rechazar antes de subir un archivo de otro formato o de más de 2 MB, con un mensaje que lo explique.
+4. WHEN el administrador guarda un QR nuevo, o quita el QR, THE Sistema SHALL borrar del bucket los archivos que quedaron reemplazados (el QR anterior y los subidos y descartados antes de guardar), sin tocar direcciones escritas a mano ni archivos fuera de su carpeta.
+5. THE Sistema SHALL ofrecer una vista previa de cómo se ve la información del club.
+6. WHEN los datos se guardan, THE Sistema SHALL reflejar de inmediato el WhatsApp, las redes y los horarios del club en la barra superior de la aplicación.
+7. THE Sistema SHALL almacenar estos valores en la tabla `settings`, que solo un administrador puede modificar; los datos de contacto del club los puede leer el público, y las cuentas de pago solo los usuarios con sesión (Requisito 6).
 
 #### Notas de Implementación
 
-Los valores también pueden estar en variables de entorno para producción, con la base de datos como override.
+Los valores también pueden estar en variables de entorno para producción, con la base de datos como override. Pendiente: validar el formato de los números (9 dígitos para Perú); hoy se guardan como se escriben.
 
 ---
 

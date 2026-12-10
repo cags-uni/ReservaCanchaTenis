@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
-import { FareRange, Court } from '@/types';
+import { FareRange } from '@/types';
 import Alert from '@/components/common/Alert';
 import Button from '@/components/common/Button';
 import Modal from '@/components/common/Modal';
@@ -11,18 +11,13 @@ const HOUR_LABELS: Record<number, string> = {
   17: '17:00', 18: '18:00', 19: '19:00', 20: '20:00', 21: '21:00', 22: '22:00',
 };
 
-const COURT_COLORS: Record<number, string> = {
-  1: 'bg-blue-100 text-blue-800 border-blue-200',
-  2: 'bg-purple-100 text-purple-800 border-purple-200',
-};
+
 
 interface FareRangeFormData {
   start_hour: number;
   end_hour: number;
   price: number;
-  court_id: number | null;
 }
-
 interface ValidationError {
   field: string;
   message: string;
@@ -30,7 +25,7 @@ interface ValidationError {
 
 const FareRangesManager: React.FC = () => {
   const [fareRanges, setFareRanges] = useState<FareRange[]>([]);
-  const [courts, setCourts] = useState<Court[]>([]);
+  
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -46,7 +41,6 @@ const FareRangesManager: React.FC = () => {
     start_hour: 7,
     end_hour: 9,
     price: 50,
-    court_id: null,
   });
   const [formErrors, setFormErrors] = useState<ValidationError[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -55,16 +49,12 @@ const FareRangesManager: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [rangesResult, courtsResult] = await Promise.all([
-        supabase.from('fare_ranges').select('*').order('start_hour'),
-        supabase.from('courts').select('*').eq('is_active', true).order('id'),
-      ]);
-
-      if (rangesResult.error) throw new Error(rangesResult.error.message);
-      if (courtsResult.error) throw new Error(courtsResult.error.message);
-
-      setFareRanges(rangesResult.data || []);
-      setCourts(courtsResult.data || []);
+      const { data, error: rangesError } = await supabase
+        .from('fare_ranges')
+        .select('*')
+        .order('start_hour');
+      if (rangesError) throw new Error(rangesError.message);
+      setFareRanges(data || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al cargar datos');
     } finally {
@@ -95,13 +85,9 @@ const FareRangesManager: React.FC = () => {
       errors.push({ field: 'price', message: 'El precio máximo es S/ 10,000' });
     }
 
-    // Check for overlapping ranges for the same court
+    // The same fare applies to every court, so no two ranges may overlap
     const hasOverlap = fareRanges.some((range) => {
       if (editingRange && range.id === editingRange.id) return false; // Skip self
-      if (data.court_id !== null && range.court_id !== null && range.court_id !== data.court_id) return false;
-      if (data.court_id === null && range.court_id !== null) return false;
-      if (data.court_id !== null && range.court_id === null) return false;
-
       return (data.start_hour < range.end_hour && data.end_hour > range.start_hour);
     });
 
@@ -119,7 +105,6 @@ const FareRangesManager: React.FC = () => {
         start_hour: range.start_hour,
         end_hour: range.end_hour,
         price: range.price,
-        court_id: range.court_id,
       });
     } else {
       setEditingRange(null);
@@ -127,7 +112,6 @@ const FareRangesManager: React.FC = () => {
         start_hour: 7,
         end_hour: 9,
         price: 50,
-        court_id: null,
       });
     }
     setFormErrors([]);
@@ -156,7 +140,6 @@ const FareRangesManager: React.FC = () => {
             start_hour: formData.start_hour,
             end_hour: formData.end_hour,
             price: formData.price,
-            court_id: formData.court_id,
           })
           .eq('id', editingRange.id);
 
@@ -167,7 +150,6 @@ const FareRangesManager: React.FC = () => {
           start_hour: formData.start_hour,
           end_hour: formData.end_hour,
           price: formData.price,
-          court_id: formData.court_id,
           is_active: true,
         });
 
@@ -212,22 +194,7 @@ const FareRangesManager: React.FC = () => {
     }
   }, [deletingRange, handleCloseDeleteModal, loadData]);
 
-  const getCourtBadge = useCallback((courtId: number | null) => {
-    if (courtId === null) {
-      return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 border border-gray-200">
-          Todas las canchas
-        </span>
-      );
-    }
-    const court = courts.find((c) => c.id === courtId);
-    const colorClass = COURT_COLORS[courtId] || 'bg-gray-100 text-gray-800 border-gray-200';
-    return (
-      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${colorClass}`}>
-        {court?.name || `Cancha ${courtId}`}
-      </span>
-    );
-  }, [courts]);
+  
 
   const formatPrice = useCallback((price: number) => {
     return new Intl.NumberFormat('es-PE', {
@@ -237,20 +204,7 @@ const FareRangesManager: React.FC = () => {
     }).format(price);
   }, []);
 
-  const groupedRanges = useMemo(() => {
-    const grouped: Record<string | number, FareRange[]> = { all: [] };
-    courts.forEach((court) => {
-      grouped[court.id] = [];
-    });
-    fareRanges.forEach((range) => {
-      if (range.court_id === null) {
-        grouped.all.push(range);
-      } else if (grouped[range.court_id]) {
-        grouped[range.court_id].push(range);
-      }
-    });
-    return grouped;
-  }, [fareRanges, courts]);
+  
 
   const renderHourOptions = useCallback((startHour: number, isStart: boolean) => {
     const minHour = isStart ? 7 : 8;
@@ -267,14 +221,10 @@ const FareRangesManager: React.FC = () => {
     });
   }, [formData.start_hour, formData.end_hour]);
 
-  const sortedRanges = useMemo(() => {
-    return [...fareRanges].sort((a, b) => {
-      if (a.court_id === null && b.court_id !== null) return -1;
-      if (a.court_id !== null && b.court_id === null) return 1;
-      if (a.court_id !== b.court_id) return (a.court_id || 0) - (b.court_id || 0);
-      return a.start_hour - b.start_hour;
-    });
-  }, [fareRanges]);
+  const sortedRanges = useMemo(
+    () => [...fareRanges].sort((a, b) => a.start_hour - b.start_hour),
+    [fareRanges]
+  );
 
   React.useEffect(() => {
     if (successMessage) {
@@ -307,7 +257,7 @@ const FareRangesManager: React.FC = () => {
       <div className="flex justify-between items-center mb-6">
         <div>
           <h2 className="text-xl font-semibold text-gray-900">Gestión de Tarifas</h2>
-          <p className="text-sm text-gray-500 mt-1">Configure los precios por hora para cada turno</p>
+          <p className="text-sm text-gray-500 mt-1">Configure los precios por hora para cada turno. Valen para todas las canchas.</p>
         </div>
         <Button onClick={() => handleOpenEditModal()}>
           <svg className="w-5 h-5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -348,9 +298,7 @@ const FareRangesManager: React.FC = () => {
                 <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Horario
                 </th>
-                <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Cancha
-                </th>
+                
                 <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Precio/Hora
                 </th>
@@ -374,9 +322,7 @@ const FareRangesManager: React.FC = () => {
                       {range.end_hour - range.start_hour} hora(s)
                     </span>
                   </td>
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    {getCourtBadge(range.court_id)}
-                  </td>
+                  
                   <td className="px-4 py-4 whitespace-nowrap">
                     <span className="text-sm font-semibold text-green-700">
                       {formatPrice(range.price)}
@@ -429,27 +375,7 @@ const FareRangesManager: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <div>
-            <label htmlFor="court_id" className="block text-sm font-medium text-gray-700 mb-1">
-              Cancha <span className="text-gray-400">(opcional)</span>
-            </label>
-            <select
-              id="court_id"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500"
-              value={formData.court_id || ''}
-              onChange={(e) => setFormData({ ...formData, court_id: e.target.value ? Number(e.target.value) : null })}
-            >
-              <option value="">Todas las canchas</option>
-              {courts.map((court) => (
-                <option key={court.id} value={court.id}>
-                  {court.name}
-                </option>
-              ))}
-            </select>
-            <p className="mt-1 text-xs text-gray-500">
-              Deje en blanco para aplicar a todas las canchas
-            </p>
-          </div>
+          
 
           <div className="grid grid-cols-2 gap-4">
             <div>
