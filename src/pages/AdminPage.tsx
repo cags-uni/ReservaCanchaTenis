@@ -19,7 +19,7 @@ import useAuth from '@/context/AuthContext';
 
 // Navigation item type
 interface NavItem {
-  key: 'dashboard' | 'requests' | 'calendar' | 'payments' | 'audit' | 'settings';
+  key: 'dashboard' | 'requests' | 'calendar' | 'payments' | 'users' | 'audit' | 'settings';
   label: string;
   icon: React.ReactNode;
   path?: string;
@@ -109,7 +109,8 @@ const AdminPage: React.FC = () => {
     { key: 'requests', label: 'Solicitudes Pendientes', icon: Icons.requests, path: '/admin/pending' },
     { key: 'calendar', label: 'Calendario', icon: Icons.calendar, path: '/admin/calendar' },
     { key: 'payments', label: 'Pagos', icon: Icons.payments, path: '/admin/payments' },
-    { key: 'audit', label: 'Audit Log', icon: Icons.audit, path: '/admin/audit' },
+    { key: 'users', label: 'Usuarios', icon: Icons.user, path: '/admin/users' },
+  { key: 'audit', label: 'Audit Log', icon: Icons.audit, path: '/admin/audit' },
     { key: 'settings', label: 'Configuración', icon: Icons.settings, path: '/admin/settings' },
   ];
 

@@ -48,6 +48,7 @@ export { default as AdminDashboard } from './admin/AdminDashboard';
 export { default as PendingRequests } from './admin/PendingRequests';
 export { default as AdminCalendar } from './admin/AdminCalendar';
 export { default as PaymentManagement } from './admin/PaymentManagement';
+export { default as UserManagement } from './admin/UserManagement';
 export { default as AuditLogViewer } from './admin/AuditLogViewer';
 export { default as BlockSlotModal } from './admin/BlockSlotModal';
 

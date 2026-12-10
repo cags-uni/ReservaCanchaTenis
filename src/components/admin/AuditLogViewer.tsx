@@ -56,6 +56,7 @@ const ALL_ACTIONS: AuditAction[] = [
   'CANCELLED',
   'REJECTED',
   'VOUCHER_UPLOADED',
+  'ROLE_CHANGED',
   'UPDATED',
 ];
 
@@ -305,6 +306,7 @@ const AuditLogViewer: React.FC = () => {
         CANCELLED: 'Cancelado',
         REJECTED: 'Rechazado',
         VOUCHER_UPLOADED: 'Comprobante Subido',
+        ROLE_CHANGED: 'Rol Cambiado',
         UPDATED: 'Actualizado',
       };
 

@@ -88,7 +88,7 @@ src/
 │   ├── calendar/      CalendarView, CourtSelector, MonthCalendar, TimeSlot, BlockedSlot
 │   ├── reservation/   ReservationSummary, PaymentSection, UploadComprobanteModal
 │   ├── admin/         AdminDashboard, AdminCalendar, PendingRequests (Reservas por Confirmar),
-│   │                  PaymentManagement, ClientMessageModal,
+│   │                  PaymentManagement, UserManagement, ClientMessageModal,
 │   │                  DirectReservationModal, BlockSlotModal, AuditLogViewer
 │   └── settings/      SettingsPanel, FareRangesManager, ContactConfig
 ├── context/           AuthContext, SettingsContext, OfflineContext, ToastContext
@@ -113,7 +113,7 @@ src/
 | `/my-reservations` | MyReservationsPage | signed in |
 | `/login`, `/register`, `/recuperar-contrasena` | auth pages | only when signed out |
 | `/restablecer-contrasena` | ResetPasswordPage | link session (recovery mode) |
-| `/admin`, `/admin/pending`, `/admin/calendar`, `/admin/payments`, `/admin/audit`, `/admin/settings` | AdminPage and children | administrator |
+| `/admin`, `/admin/pending`, `/admin/calendar`, `/admin/payments`, `/admin/users`, `/admin/audit`, `/admin/settings` | AdminPage and children | administrator |
 
 ### Backend interfaces
 
@@ -125,6 +125,8 @@ Tables are read and written through the Supabase REST API under RLS. The operati
 | `get_occupied_slots(p_from, p_to)` | occupied blocks without personal data | public calendar |
 | `is_slot_available(court, date, hour)` | availability check that sees every reservation | booking |
 | `cancel_own_reservation(id, reason)` | a client cancels their own reservation | Mis reservas |
+| `admin_list_users(search, role, limit, offset)` | users with e-mail (from `auth.users`) and last sign-in, filtered and paged; answers administrators only | Usuarios |
+| `admin_set_user_role(user_id, role)` | makes a user administrator or client; refuses self-demotion and removing the last administrator; writes `ROLE_CHANGED` to the audit log | Usuarios |
 | `register_payment_voucher(path, reservation_ids, note)` | registers a comprobante for own, confirmed, unpaid reservations and sets `voucher_received` | Mis reservas |
 
 Administrator operations in `src/api/reservation.ts` go through the table under RLS and write the audit log: `confirmReservation` and `rejectReservation` (only while pending), `cancelReservationAsAdmin` (pending, confirmed or paid, never a block; saves the reason and logs `CANCELLED`), `confirmPayment`, `rejectComprobante`, `rejectPayment`, and `markClientNotified(ids, 'confirmation' | 'payment')`, which stores the date the client was told.
@@ -133,7 +135,7 @@ Storage buckets: `comprobantes` (private, images, 5 MB, one folder per user; rea
 
 ## Data Models
 
-### Database schema (cumulative result of migrations 0000-0009)
+### Database schema (cumulative result of migrations 0000-0010)
 
 ```sql
 CREATE TYPE reservation_status AS ENUM ('pending_confirmation', 'confirmed', 'rejected', 'paid');
@@ -256,6 +258,7 @@ The first matching row wins, so each reservation has exactly one displayed statu
 - **Pagos (`PaymentManagement`)**: confirmed reservations (not pending, not blocks; rejected payments stay), default range -30/+60 days plus every comprobante waiting for review. Statistics, filters, actions (mark received, confirm, reject comprobante, reject reservation). Below 768 px (`useMediaQuery('(max-width: 767px)')`) it renders one card per payment instead of the table; both layouts share `renderActions`, `renderComprobante` and the "Escribir al cliente" button. A "Pagos confirmados" panel, fed by its own query (paid, not cancelled, `payment_notified_at` empty, not a block; no date range), shows one thank-you WhatsApp button per client until "Mensaje Enviado" is pressed. `ClientMessageModal` writes about a payment: template select (unpaid, rejected, partial, own text), editable text, checklist of the client's reservations, live preview, `WhatsAppButton`. CSV export writes the hour as a range.
 - **Calendar (`AdminCalendar`)**: monthly grid, up to three events per day, day detail from 07:00 to 22:00; filters by court and displayed status apply to both; events and rows are sorted with `byHourThenCourt`; hours are shown as ranges (`formatHourRange12`).
 - **Cancelling**: in the calendar detail, "Cancelar" appears for pending reservations and for confirmed or paid ones that have not finished (`canCancel`); it asks for a reason, warns when the payment was already confirmed (the app does not refund), and calls `cancelReservationAsAdmin`. The client sees the reason in "Mis reservas".
+- **Usuarios (`UserManagement`)**: opens on the administrators (filter default `administrator`) and loads only them; the filter also offers clients and all, and a search box (300 ms pause) matches name, e-mail or phone. 20 users per page. Table on wide screens, cards under 768 px. Each row has "Hacer administrador" or "Quitar administrador" with a confirmation dialog; the button on the own row is disabled. The list comes from `admin_list_users` through `src/api/users.ts`, which turns the database's error codes (`not_authorized`, `cannot_demote_self`, `last_admin`, ...) into Spanish messages. After a change the list is reloaded, and goes back a page if the current one became empty. `admin_set_user_role` takes an advisory lock, so two role changes cannot run at once and leave no administrator. The audit entry has no reservation (`reservation_id` is null) and keeps the name and e-mail of the affected user in `reason`. RLS reads the role from the database on every query, so a demoted user loses access to data immediately; `AuthContext` only learns the new role on the next load of the profile.
 - **Account**: `ChangePasswordModal` (checks the current password with `signInWithPassword`, then `updateUser`), `AvatarModal` and `EditProfileModal`, all in `TopBar` and in the admin header. `EditProfileModal` is mounted only while open, so it starts from the saved data each time. It edits the name (3 to 100 characters), the WhatsApp number (required, same validation and `PhoneField` as the registration) and the e-mail. Name and phone go through `AuthContext.updateProfile`, which updates the user's own row in `profiles` (the existing policy lets a user update their row while keeping their role; `select('id')` detects a row blocked by the policy) and updates the user held in memory. A new e-mail goes through `AuthContext.changeEmail`: it verifies the current password, then `updateUser({ email }, { emailRedirectTo })`; Supabase sends the confirmation link and keeps the old e-mail until it is confirmed. The pending address (`session.user.new_email`) is shown in the dialog, and `AuthContext` refreshes the session on the `USER_UPDATED` event. The profile has no e-mail column: the e-mail lives only in Supabase Auth.
 
 ### Counters
@@ -375,6 +378,12 @@ For any attempt to edit the profile with an empty phone or one that fails the co
 
 **Validates: Requirements 26**
 
+### Property 12: There is always an administrator
+
+For any sequence of role changes, at least one profile keeps the role administrator, nobody removes their own administrator role, and each change that succeeds adds one `ROLE_CHANGED` entry to the audit log.
+
+**Validates: Requirements 30**
+
 ## Testing Strategy
 
 ### Tools
@@ -382,6 +391,7 @@ Vitest with React Testing Library and jest-dom (`vitest.config.ts`). Included gl
 
 ### What is covered
 - **Messages and formatting**: exact text of each WhatsApp message, hour ranges, phone normalisation.
+- **Usuarios**: it opens on the administrators and asks only for them, filters and search, pages, confirmation before a change, own row disabled, refusals shown inside the dialog, cards on a phone; the API layer maps every database error code. The two SQL functions are checked by hand against the real project.
 - **Admin cancel**: cancel offered for pending, confirmed and paid reservations that have not finished, never for blocks, rejected or finished ones; reason required; payment warning; errors shown.
 - **Admin calendar**: every displayed status finds its reservations through the filter, rejected payments are not blocks, finished reservations are gray, ordering by hour then court, hour ranges.
 - **Reservas por Confirmar**: grouping, confirming one by one and all at once, the WhatsApp message with every confirmed request (also those that were already confirmed when the page loaded), failed confirmations, "Mensaje Enviado" and that opening WhatsApp does not mark anything.

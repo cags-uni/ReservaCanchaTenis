@@ -119,6 +119,7 @@ export type AuditAction =
   | 'CANCELLED'
   | 'REJECTED'
   | 'VOUCHER_UPLOADED'
+  | 'ROLE_CHANGED'
   | 'UPDATED';
 
 // ============================================

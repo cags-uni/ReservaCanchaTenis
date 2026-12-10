@@ -373,7 +373,7 @@ Los valores también pueden estar en variables de entorno para producción, con 
 1. THE Sistema SHALL utilizar Supabase Auth para gestión de autenticación de usuarios, con sesión persistente.
 2. THE Sistema SHALL incluir dos roles: "cliente" y "administrador".
 3. WHEN un usuario se registra con nombre, correo, contraseña y, opcionalmente, WhatsApp, THE Sistema SHALL asignar rol "cliente" por defecto y guardar el teléfono indicado en su perfil (`profiles.phone`) al crearse la cuenta, siempre que tenga formato internacional.
-4. THE Sistema SHALL permitir asignar rol "administrador" solo a usuarios existentes mediante proceso seguro.
+4. THE Sistema SHALL permitir asignar rol "administrador" solo a usuarios existentes, y solo por un administrador desde la pantalla "Usuarios" (Requisito 30).
 5. WHEN un usuario intenta acceder a funcionalidad administrativa, THE Sistema SHALL verificar rol y denegar acceso si no es administrador.
 6. WHEN un administrador inicia sesión sin un destino específico, THE Sistema SHALL llevarlo al panel `/admin`; los clientes vuelven a donde estaban.
 7. THE Sistema SHALL mostrar un menú de usuario (barra superior) con acceso a foto de perfil, edición de perfil, cambio de contraseña y cierre de sesión.
@@ -540,6 +540,30 @@ Requiere configurar en Supabase las Redirect URLs del sitio (producción y local
 4. THE Sistema SHALL tomar `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` y los datos del club de variables de entorno de cada ambiente, nunca del código.
 5. THE Sistema SHALL separar el código en fragmentos (`manualChunks`) y minificar con terser, conservando `console.error` y `console.warn`.
 6. THE Sistema SHALL mantener las migraciones SQL numeradas en `supabase/migrations`, que se ejecutan manualmente en el editor SQL de Supabase.
+
+---
+
+### Requisito 30: Gestión de Administradores
+
+**User Story:** Como administrador, quiero convertir a un usuario en administrador, o devolverlo a cliente, desde el panel, para repartir la gestión del club sin tocar la base de datos.
+
+#### Criterios de Aceptación
+
+1. THE Sistema SHALL ofrecer en el panel de administración la pantalla "Usuarios" (`/admin/users`), solo para administradores.
+2. WHEN el administrador abre la pantalla, THE Sistema SHALL mostrar por defecto el filtro "Administradores" y cargar solo los administradores; el filtro SHALL permitir también "Clientes" y "Todos".
+3. THE Sistema SHALL mostrar de cada usuario: nombre, correo, teléfono, rol, fecha de registro y último ingreso ("Nunca" si no ha ingresado).
+4. THE Sistema SHALL permitir buscar por nombre, correo o teléfono, sin una consulta por cada letra, y paginar los resultados de 20 en 20 indicando el rango mostrado y el total.
+5. WHEN el administrador elige "Hacer administrador" o "Quitar administrador", THE Sistema SHALL pedir confirmación indicando a quién afecta y qué podrá o dejará de poder hacer, antes de cambiar el rol.
+6. THE Sistema SHALL NOT permitir que un administrador se quite el rol a sí mismo, ni dejar al sistema sin administradores, ni siquiera con dos cambios simultáneos; estas reglas SHALL verificarse en la base de datos, no solo en la interfaz.
+7. IF el cambio es rechazado, THE Sistema SHALL explicar el motivo en español, mantener abierta la confirmación y no modificar nada.
+8. WHEN el rol cambia, THE Sistema SHALL registrar en el log de auditoría la acción "Rol Cambiado" con el administrador que lo hizo, el rol anterior, el rol nuevo y el nombre y correo del usuario afectado.
+9. WHEN se le quita el rol a un usuario, THE Sistema SHALL negarle de inmediato el acceso a los datos de administración (las políticas leen el rol en cada consulta); la interfaz SHALL actualizarse cuando el usuario recargue la página o vuelva a entrar. Lo mismo SHALL valer para quien recibe el rol.
+10. THE Sistema SHALL obtener el correo y el último ingreso mediante una función de base de datos que solo responde a administradores, porque esos datos viven en el servicio de autenticación y no en `profiles`.
+11. WHERE el ancho de pantalla es menor a 768 px, THE Sistema SHALL mostrar cada usuario como una tarjeta en lugar de la tabla.
+
+#### Notas de Implementación
+
+Funciones `admin_list_users` y `admin_set_user_role` (migración 10). El primer administrador de un sistema nuevo se crea directamente en la base de datos.
 
 ---
 

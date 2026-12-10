@@ -1,7 +1,7 @@
 import { ReactNode, lazy, Suspense } from 'react';
 import { Navigate, RouteObject } from 'react-router-dom';
 import { UserRole } from './types';
-import { AdminDashboard, PendingRequests, AdminCalendar, PaymentManagement, AuditLogViewer } from './components';
+import { AdminDashboard, PendingRequests, AdminCalendar, PaymentManagement, AuditLogViewer, UserManagement } from './components';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import LoadingPage from './components/common/LoadingPage';
 import { CLUB_NAME } from './lib/club';
@@ -273,6 +273,14 @@ export const routes: AppRoute[] = [
         meta: {
           title: 'Gestión de Pagos',
           description: 'Administrar pagos y comprobantes',
+        },
+      },
+      {
+        path: 'users',
+        element: <UserManagement />,
+        meta: {
+          title: 'Usuarios',
+          description: 'Administradores y clientes del sistema',
         },
       },
       {

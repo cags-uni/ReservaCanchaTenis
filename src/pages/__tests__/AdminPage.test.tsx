@@ -82,6 +82,11 @@ describe('AdminPage', () => {
     });
   });
 
+  it('has a Usuarios item in the menu that goes to /admin/users', () => {
+    renderPage();
+    expect(screen.getByRole('button', { name: /Usuarios/ })).toBeInTheDocument();
+  });
+
   it('shows the menu counters and the page content', () => {
     renderPage();
     expect(screen.getByText('Contenido')).toBeInTheDocument();

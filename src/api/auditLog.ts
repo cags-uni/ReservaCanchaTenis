@@ -371,6 +371,7 @@ export const AUDIT_ACTION_LABELS: Partial<Record<AuditAction, string>> = {
   CANCELLED: 'Cancelado',
   REJECTED: 'Rechazado',
   VOUCHER_UPLOADED: 'Comprobante Subido',
+  ROLE_CHANGED: 'Rol Cambiado',
   UPDATED: 'Actualizado',
 };
 
@@ -388,6 +389,7 @@ export const AUDIT_ACTION_COLORS: Partial<Record<AuditAction, string>> = {
   CANCELLED: 'bg-red-100 text-red-800 border-red-200',
   REJECTED: 'bg-red-100 text-red-800 border-red-200',
   VOUCHER_UPLOADED: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+  ROLE_CHANGED: 'bg-purple-100 text-purple-800 border-purple-200',
   UPDATED: 'bg-orange-100 text-orange-800 border-orange-200',
 };
 
