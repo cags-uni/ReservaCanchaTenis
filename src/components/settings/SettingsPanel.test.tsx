@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import SettingsPanel from './SettingsPanel';
 import type { Court } from '@/types';
+import { CLUB_NAME } from '@/lib/club';
 
 // One mock per table, shaped like the queries the component really runs:
 //   courts   -> select('*').order('name') | update(...).eq('id', n) | insert(...).select().single()
@@ -321,7 +322,8 @@ describe('SettingsPanel', () => {
       await renderPanel();
       await openTab('General');
 
-      expect(screen.getByLabelText('Nombre del Club')).toHaveValue('Club de Tenis Test');
+      // The club name comes from the environment, not from the stored 'club_name'
+      expect(screen.getByLabelText('Nombre del Club')).toHaveValue(CLUB_NAME);
       expect(screen.getByLabelText('M\u00e1ximo D\u00edas de Anticipaci\u00f3n')).toHaveValue(30);
       expect(screen.getByLabelText('Deposito por Defecto (S/)')).toHaveValue(20);
       expect(screen.getByLabelText('Pol\u00edtica de Cancelaci\u00f3n')).toHaveValue('Cancelar 24h antes');
@@ -338,14 +340,22 @@ describe('SettingsPanel', () => {
       expect(screen.getByLabelText('Oscuro')).toBeChecked();
     });
 
-    it('saves the general settings', async () => {
+    it('shows the club name as information only', async () => {
       const user = userEvent.setup();
       await renderPanel();
       await openTab('General');
-
       const name = screen.getByLabelText('Nombre del Club');
-      await user.clear(name);
-      await user.type(name, 'Mi Club');
+      expect(name).toHaveAttribute('readonly');
+      expect(screen.getByText(/Solo informativo/)).toHaveTextContent('VITE_CLUB_NAME');
+
+      await user.type(name, 'Otro');
+      expect(name).toHaveValue(CLUB_NAME);
+    });
+
+    it('saves the general settings, but not the club name', async () => {
+      const user = userEvent.setup();
+      await renderPanel();
+      await openTab('General');
       fireEvent.click(screen.getByLabelText('Oscuro'));
       await user.click(screen.getByRole('button', { name: 'Guardar Configuraci\u00f3n' }));
 
@@ -355,13 +365,14 @@ describe('SettingsPanel', () => {
       const [rows] = settingsTable.upsert.mock.calls[0];
       expect(rows).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ key: 'club_name', value: 'Mi Club' }),
+          
           expect.objectContaining({ key: 'max_days_advance', value: '30' }),
           expect.objectContaining({ key: 'default_deposit', value: '20' }),
           expect.objectContaining({ key: 'cancellation_policy', value: 'Cancelar 24h antes' }),
           expect.objectContaining({ key: 'theme', value: 'dark' }),
         ])
       );
+      expect(rows.map((r: { key: string }) => r.key)).not.toContain('club_name');
     });
   });
 

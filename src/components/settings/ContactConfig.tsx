@@ -4,6 +4,7 @@ import Button from '../common/Button';
 import Card from '../common/Card';
 import Alert, { AlertType } from '../common/Alert';
 import { generateDirectWhatsAppLink } from '@/lib/whatsappUtils';
+import { CLUB_NAME } from '@/lib/club';
 
 interface ContactSettings {
   // Business information
@@ -33,7 +34,8 @@ interface ContactConfigProps {
 }
 
 const defaultSettings: ContactSettings = {
-  club_name: '',
+  // Informative only: the name comes from the environment (VITE_CLUB_NAME), not from the database
+  club_name: CLUB_NAME,
   club_address: '',
   club_phone: '',
   club_email: '',
@@ -60,7 +62,10 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
   const [activeSection, setActiveSection] = useState<string>('business');
   const [previewMode, setPreviewMode] = useState(false);
 
-  const settingsKeys = Object.keys(defaultSettings) as (keyof ContactSettings)[];
+  // club_name is not saved: it comes from the environment
+  const settingsKeys = (Object.keys(defaultSettings) as (keyof ContactSettings)[]).filter(
+    (key) => key !== 'club_name'
+  );
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -70,7 +75,7 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
 
       const loadedSettings = { ...defaultSettings };
       (data as { key: string; value: string | null }[] | null)?.forEach((item) => {
-        if (item.key in loadedSettings) {
+        if (item.key in loadedSettings && item.key !== 'club_name') {
           loadedSettings[item.key as keyof ContactSettings] = item.value ?? '';
         }
       });
@@ -154,11 +159,14 @@ const ContactConfig: React.FC<ContactConfigProps> = ({ onPreviewUpdate }) => {
         <label htmlFor="contact-club-name" className="label">Nombre del Club</label>
         <input id="contact-club-name"
           type="text"
-          className="input"
+          className="input bg-gray-50 text-gray-600"
           value={settings.club_name}
-          onChange={(e) => handleChange('club_name', e.target.value)}
-          placeholder="Club de Tenis Ejemplo"
+          readOnly
+          aria-describedby="contact-club-name-help"
         />
+        <p id="contact-club-name-help" className="mt-1 text-xs text-gray-500">
+          Solo informativo. Se define al publicar la aplicaci&oacute;n (variable VITE_CLUB_NAME).
+        </p>
       </div>
       <div>
         <label htmlFor="contact-club-address" className="label">Dirección</label>

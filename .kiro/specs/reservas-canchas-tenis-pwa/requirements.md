@@ -400,7 +400,7 @@ Los valores también pueden estar en variables de entorno para producción, con 
 
 #### Criterios de Aceptación
 
-1. THE Sistema SHALL generar manifest.json instalable con nombre, iconos, colores y pantalla de splash.
+1. THE Sistema SHALL generar al compilar un manifiesto instalable (`manifest.webmanifest`) con el nombre del club, iconos, colores y accesos directos.
 2. THE Sistema SHALL registrar service worker que almacena en caché los recursos estáticos del frontend.
 3. WHEN el dispositivo está offline, THE Sistema SHALL mostrar versión en caché del frontend con aviso de conectividad limitada.
 4. WHEN el dispositivo vuelve a estar online, THE Sistema SHALL sincronizar cambios pendientes si los hay.
@@ -522,9 +522,12 @@ Requiere configurar en Supabase las Redirect URLs del sitio (producción y local
 
 #### Criterios de Aceptación
 
-1. THE Sistema SHALL tomar el nombre del club de una única constante (`CLUB_NAME`, "Club de Tenis Leoncio Prado" por defecto, sobrescribible con `VITE_CLUB_NAME`) y usarlo en la interfaz y en los mensajes.
-2. THE Sistema SHALL mostrar el logo (medalla) junto al nombre en la barra superior, el panel de administración y las pantallas de inicio de sesión, registro y recuperación de contraseña.
-3. THE Sistema SHALL generar los iconos de la PWA a partir del logo mediante `scripts/generate-logo-icons.mjs`.
+1. THE Sistema SHALL tomar el nombre del club de una única fuente (la variable de entorno `VITE_CLUB_NAME`, con "Club de Tenis Leoncio Prado" como valor por defecto) y usarlo en toda la interfaz, en los mensajes de WhatsApp, en el título de la pestaña del navegador y como nombre de la aplicación instalada; el nombre SHALL NOT estar escrito en otro lugar del código.
+2. THE Sistema SHALL permitir, opcionalmente, un texto corto para bajo el icono de la aplicación instalada (`VITE_CLUB_SHORT_NAME`), que por defecto es el nombre completo.
+3. THE Sistema SHALL generar el manifiesto de la aplicación y reemplazar el nombre en la página al compilar, de modo que cada ambiente (producción, pruebas, desarrollo) muestre su propio nombre.
+4. THE Sistema SHALL mostrar el nombre del club en Configuración solo como información: no se edita ni se guarda en la base de datos, y se indica que se define al publicar la aplicación.
+5. THE Sistema SHALL mostrar el logo (medalla) junto al nombre en la barra superior, el panel de administración y las pantallas de inicio de sesión, registro y recuperación de contraseña.
+6. THE Sistema SHALL generar los iconos de la PWA a partir del logo mediante `scripts/generate-logo-icons.mjs`.
 
 ---
 

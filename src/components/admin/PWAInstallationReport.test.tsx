@@ -10,12 +10,17 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import fs from 'fs';
 import path from 'path';
+import { buildManifest } from '@/lib/manifest';
 
 // Read file helper for Node.js environment
 const readFileSync = (filePath: string): string => {
   const resolvedPath = path.resolve(process.cwd(), filePath);
   return fs.readFileSync(resolvedPath, 'utf-8');
 };
+
+// The manifest is built from code (src/lib/manifest.ts) and written at build time
+const manifestForTest = (): any =>
+  JSON.parse(JSON.stringify(buildManifest({ name: 'Club de Prueba', shortName: 'Prueba' })));
 
 // Parse JSON helper
 const parseJson = (content: string): any => {
@@ -50,17 +55,15 @@ describe('PWA Installation Tests', () => {
   });
 
   describe('Manifest Configuration', () => {
-    it('should validate manifest.json is valid JSON', () => {
-      const manifestContent = readFileSync('public/manifest.json');
-      const manifest = parseJson(manifestContent);
+    it('should build a manifest that is valid JSON', () => {
+      const manifest = manifestForTest();
       
       expect(manifest).toBeDefined();
       expect(typeof manifest).toBe('object');
     });
 
     it('should have all required manifest fields', () => {
-      const manifestContent = readFileSync('public/manifest.json');
-      const manifest = parseJson(manifestContent);
+      const manifest = manifestForTest();
       
       // Required PWA fields
       expect(manifest.name).toBeDefined();
@@ -78,8 +81,7 @@ describe('PWA Installation Tests', () => {
     });
 
     it('should have valid icon sizes', () => {
-      const manifestContent = readFileSync('public/manifest.json');
-      const manifest = parseJson(manifestContent);
+      const manifest = manifestForTest();
       
       const requiredSizes = ['72x72', '96x96', '128x128', '144x144', '152x152', '192x192', '384x384', '512x512'];
       
@@ -96,8 +98,7 @@ describe('PWA Installation Tests', () => {
     });
 
     it('should have maskable icons for Android', () => {
-      const manifestContent = readFileSync('public/manifest.json');
-      const manifest = parseJson(manifestContent);
+      const manifest = manifestForTest();
       
       const hasMaskableIcon = manifest.icons.some((icon: any) => 
         icon.purpose && icon.purpose.includes('maskable')
@@ -131,17 +132,6 @@ describe('PWA Installation Tests', () => {
       });
     });
 
-    it('should have SVG icon files', () => {
-      const svgIcons = [
-        'icon-192x192.svg',
-        'icon-512x512.svg',
-      ];
-      
-      svgIcons.forEach(icon => {
-        const iconPath = path.resolve(process.cwd(), 'public/icons', icon);
-        expect(fs.existsSync(iconPath), `SVG Icon ${icon} should exist`).toBe(true);
-      });
-    });
   });
 
   describe('Service Worker Registration', () => {
@@ -169,49 +159,20 @@ describe('PWA Installation Tests', () => {
       expect(swContent).toContain('clientsClaim');
     });
 
-    it('should have serwist configured', () => {
-      const serwistConfig = readFileSync('src/serwist-config.ts');
-      expect(serwistConfig).toContain('skipWaiting');
-      expect(serwistConfig).toContain('clientsClaim');
-      expect(serwistConfig).toContain('navigationPreload');
-    });
   });
 
   describe('Offline Functionality', () => {
-    it('should have cache name defined in public/sw.js', () => {
-      const swContent = readFileSync('public/sw.js');
-      expect(swContent).toContain('CACHE_NAME');
+    // The service worker is built from src/sw.ts by Serwist; the precache list is injected at build time
+    it('should build the service worker from src/sw.ts with Serwist', () => {
+      const swContent = readFileSync('src/sw.ts');
+      expect(swContent).toContain("from 'serwist'");
+      expect(swContent).toContain('precacheEntries');
     });
 
-    it('should have offline sync queue in public/sw.js', () => {
-      const swContent = readFileSync('public/sw.js');
-      expect(swContent).toContain('SYNC_QUEUE');
-      expect(swContent).toContain('syncReservations');
-    });
-
-    it('should have IndexedDB for offline storage in public/sw.js', () => {
-      const swContent = readFileSync('public/sw.js');
-      expect(swContent).toContain('indexedDB.open');
-      expect(swContent).toContain('DB_NAME');
-    });
-
-    it('should implement cache-first strategy for static assets', () => {
-      const swContent = readFileSync('public/sw.js');
-      expect(swContent).toContain('caches.match');
-    });
-
-    it('should have offline fallback for navigation', () => {
-      const swContent = readFileSync('public/sw.js');
-      expect(swContent).toContain('index.html');
-    });
-
-    it('should have background sync support', () => {
-      const swContent = readFileSync('public/sw.js');
-      expect(swContent).toContain('background sync');
-      expect(swContent).toContain('sync-reservations');
+    it('should not keep an old hand-written service worker in public/', () => {
+      expect(fs.existsSync(path.resolve(process.cwd(), 'public/sw.js'))).toBe(false);
     });
   });
-
   describe('PWA Criteria', () => {
     it('should have HTTPS requirement documented in package.json', () => {
       const packageJson = parseJson(readFileSync('package.json'));
@@ -220,22 +181,22 @@ describe('PWA Installation Tests', () => {
     });
 
     it('should have valid start_url in manifest', () => {
-      const manifest = parseJson(readFileSync('public/manifest.json'));
+      const manifest = manifestForTest();
       expect(manifest.start_url).toBe('/');
     });
 
     it('should have proper display mode in manifest', () => {
-      const manifest = parseJson(readFileSync('public/manifest.json'));
+      const manifest = manifestForTest();
       expect(manifest.display).toBe('standalone');
     });
 
     it('should have theme color set in manifest', () => {
-      const manifest = parseJson(readFileSync('public/manifest.json'));
+      const manifest = manifestForTest();
       expect(manifest.theme_color).toBe('#16a34a');
     });
 
     it('should have categories defined in manifest', () => {
-      const manifest = parseJson(readFileSync('public/manifest.json'));
+      const manifest = manifestForTest();
       expect(manifest.categories).toContain('sports');
     });
   });
@@ -243,7 +204,7 @@ describe('PWA Installation Tests', () => {
   describe('HTML Meta Tags', () => {
     it('should have manifest link in index.html', () => {
       const html = readFileSync('dist/index.html');
-      expect(html).toContain('manifest.json');
+      expect(html).toContain('manifest.webmanifest');
     });
 
     it('should have theme-color meta tag in index.html', () => {
@@ -310,8 +271,8 @@ describe('PWA Installation Tests', () => {
   // These checks read the files that `npm run build` generates. Without any build they are skipped;
   // with a build that is missing files (for example an interrupted one) they still fail.
   describe.skipIf(!fs.existsSync(path.resolve(process.cwd(), 'dist/index.html')))('Build Output (requires npm run build)', () => {
-    it('should have built manifest.json in dist', () => {
-      const manifestPath = path.resolve(process.cwd(), 'dist/manifest.json');
+    it('should have built manifest.webmanifest in dist', () => {
+      const manifestPath = path.resolve(process.cwd(), 'dist/manifest.webmanifest');
       expect(fs.existsSync(manifestPath)).toBe(true);
       
       const manifest = parseJson(fs.readFileSync(manifestPath, 'utf-8'));

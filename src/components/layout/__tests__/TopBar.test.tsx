@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import TopBar, { getInitials } from '../TopBar';
+import { CLUB_NAME } from '@/lib/club';
 
 const mocks = vi.hoisted(() => ({
   signOut: vi.fn(),
@@ -103,9 +104,9 @@ describe('TopBar', () => {
   describe('Brand', () => {
     it('links to the home page', () => {
       renderBar('/my-reservations');
-      const brand = screen.getByRole('link', { name: /Club de Tenis Leoncio Prado/i });
+      const brand = screen.getByRole('link', { name: new RegExp(CLUB_NAME, 'i') });
       expect(brand).toHaveAttribute('href', '/');
-      expect(brand).toHaveTextContent('Club de Tenis Leoncio Prado');
+      expect(brand).toHaveTextContent(CLUB_NAME);
     });
   });
 

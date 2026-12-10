@@ -255,7 +255,7 @@ export const routes: AppRoute[] = [
         path: 'pending',
         element: <PendingRequests />,
         meta: {
-          title: 'Solicitudes Pendientes',
+          title: 'Solicitudes',
           description: 'Gestionar solicitudes de reserva pendientes',
         },
       },
@@ -287,7 +287,7 @@ export const routes: AppRoute[] = [
         path: 'audit',
         element: <AuditLogViewer />,
         meta: {
-          title: 'Audit Log',
+          title: 'Auditoría',
           description: 'Historial de cambios y acciones',
         },
       },

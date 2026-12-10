@@ -166,92 +166,39 @@ npm run preview
 ```
 reserva-canchas-tenis-pwa/
 ├── .env.example              # Plantilla de variables de entorno
-├── .kiro/                    # Configuración de specs y tareas
-├── dist/                     # Archivos de producción (generado)
-├── frontend/                 # Frontend standalone (legacy)
-├── public/                   # Archivos públicos estáticos
-│   ├── icons/               # Iconos PWA de diferentes tamaños
-│   ├── manifest.json        # Manifest de la PWA
-│   ├── manifest.webmanifest # Manifest alternativo
-│   └── sw.js                # Service Worker personalizado
-├── scripts/                  # Scripts de utilidad
-├── src/                     # Código fuente principal
-│   ├── api/                 # Módulos de API
-│   │   ├── auditLog.ts      # API de registro de auditoría
-│   │   ├── reservation.ts   # API de reservas
-│   │   └── settings.ts      # API de configuraciones
-│   ├── components/          # Componentes React
-│   │   ├── admin/          # Componentes del panel de admin
-│   │   │   ├── AdminCalendar.tsx
-│   │   │   ├── AdminDashboard.tsx
-│   │   │   ├── AuditLogViewer.tsx
-│   │   │   ├── BlockSlotModal.tsx
-│   │   │   ├── CancelReservationModal.tsx
-│   │   │   ├── DirectReservationModal.tsx
-│   │   │   ├── PaymentManagement.tsx
-│   │   │   ├── PendingRequests.tsx
-│   │   │   └── ReservationDetailModal.tsx
-│   │   ├── calendar/       # Componentes del calendario
-│   │   │   ├── BlockedSlot.tsx
-│   │   │   ├── CalendarView.tsx
-│   │   │   ├── CourtSelector.tsx
-│   │   │   └── TimeSlot.tsx
-│   │   ├── common/         # Componentes reutilizables
-│   │   │   ├── Alert.tsx
-│   │   │   ├── Button.tsx
-│   │   │   ├── Card.tsx
-│   │   │   ├── EmptyState.tsx
-│   │   │   ├── ErrorBoundary.tsx
-│   │   │   ├── FieldError.tsx
-│   │   │   ├── Modal.tsx
-│   │   │   └── Spinner.tsx
-│   │   ├── reservation/    # Componentes de reservas
-│   │   │   ├── PaymentSection.tsx
-│   │   │   └── ReservationSummary.tsx
-│   │   └── settings/       # Componentes de configuración
-│   │       ├── ContactConfig.tsx
-│   │       ├── FareRangesManager.tsx
-│   │       └── SettingsPanel.tsx
-│   ├── context/            # Contextos de React
-│   │   └── AuthContext.tsx  # Estado de autenticación
-│   ├── hooks/              # Custom hooks
-│   │   ├── useAuth.ts
-│   │   ├── useCourts.ts
-│   │   ├── useFareRanges.ts
-│   │   ├── useReservations.ts
-│   │   └── useSettings.ts
-│   ├── lib/                # Bibliotecas y configuraciones
-│   │   ├── currencyUtils.ts
-│   │   ├── dateUtils.ts
-│   │   ├── supabase.ts
-│   │   └── whatsappUtils.ts
-│   ├── pages/              # Páginas de la aplicación
-│   │   ├── AdminPage.tsx
-│   │   ├── CalendarPage.tsx
-│   │   ├── HomePage.tsx
-│   │   ├── MyReservationsPage.tsx
-│   │   └── SettingsPage.tsx
-│   ├── routes.tsx          # Configuración de rutas
+├── .kiro/                    # Especificación: requisitos, diseño y tareas
+├── docs/                     # Documentación (flujo de una reserva)
+├── public/                   # Archivos estáticos
+│   └── icons/               # Iconos PWA (PNG), generados desde el logo
+├── scripts/                  # Generador de iconos a partir del logo
+├── supabase/                 # Migraciones SQL y scripts de la base de datos
+│   └── migrations/          # Se ejecutan en orden en el SQL Editor de Supabase
+├── src/
+│   ├── api/                 # Acceso a Supabase: reservas, comprobantes, usuarios, avatar, auditoría, ajustes
+│   ├── components/
+│   │   ├── admin/          # Panel: calendario, reservas por confirmar, pagos, usuarios, auditoría...
+│   │   ├── calendar/       # Calendario mensual del cliente
+│   │   ├── common/         # Botones, modales, campos, logo, perfil, contraseña...
+│   │   ├── layout/         # Barra superior
+│   │   ├── reservation/    # Subida de comprobantes
+│   │   └── settings/       # Configuración (canchas, horarios, general)
+│   ├── context/            # Autenticación, ajustes, avisos y modo sin conexión
+│   ├── hooks/              # Selección de bloques, reservas, contadores, tamaño de pantalla...
+│   ├── lib/                # Fechas, teléfonos, WhatsApp, nombre del club, manifiesto, cliente Supabase
+│   ├── pages/              # Calendario, reserva, mis reservas, ingreso, registro, recuperar contraseña, admin
 │   ├── types/              # Tipos TypeScript
-│   │   ├── court.ts
-│   │   ├── fare.ts
-│   │   ├── index.ts
-│   │   ├── reservation.ts
-│   │   └── settings.ts
-│   ├── utils/              # Utilidades
-│   │   └── networkErrors.ts
+│   ├── utils/              # Errores de base de datos, validaciones, registro de errores
 │   ├── App.tsx             # Componente principal
-│   ├── config.ts           # Configuración global
-│   ├── index.css           # Estilos globales
 │   ├── main.tsx            # Punto de entrada
-│   ├── serwist-config.ts   # Configuración PWA
-│   └── sw.ts               # Entry point del Service Worker
-├── .env.example            # Variables de entorno de ejemplo
-├── package.json            # Dependencias y scripts
-├── README.md               # Este archivo
-├── tailwind.config.js      # Configuración de Tailwind
-├── tsconfig.json           # Configuración de TypeScript
-└── vite.config.ts          # Configuración de Vite
+│   ├── routes.tsx          # Rutas de la aplicación
+│   └── sw.ts               # Service Worker (Serwist)
+├── index.html                # Página base; el nombre del club se escribe al compilar
+├── vite.config.ts            # Configuración de Vite
+├── vite.club-branding.ts     # Pone el nombre del club en la página y en el manifiesto
+├── vitest.config.ts          # Configuración de las pruebas
+├── vercel.json               # Despliegue en Vercel
+├── tailwind.config.js        # Configuración de Tailwind
+└── tsconfig.json             # Configuración de TypeScript
 ```
 
 ### Propósito de Archivos Clave
@@ -260,11 +207,11 @@ reserva-canchas-tenis-pwa/
 |---------|-----------|
 | `src/lib/supabase.ts` | Cliente de Supabase configurado |
 | `src/routes.tsx` | Definición de rutas de la aplicación |
-| `src/context/AuthContext.tsx` | Provider de autenticación |
-| `src/serwist-config.ts` | Configuración del Service Worker |
-| `src/config.ts` | Constantes globales de la aplicación |
+| `src/context/AuthContext.tsx` | Autenticación, perfil, cambio y recuperación de contraseña |
+| `src/lib/club.ts` | Nombre del club (`VITE_CLUB_NAME`), única fuente |
+| `src/lib/manifest.ts` | Manifiesto de la app instalada, con el nombre del club |
+| `src/sw.ts` | Service Worker (Serwist) |
 | `tailwind.config.js` | Personalización de Tailwind CSS |
-
 ---
 
 ## Configuración
@@ -414,7 +361,8 @@ CREATE POLICY "Admins can manage all reservations" ON reservations
 |----------|-----------|-------------|
 | `VITE_SUPABASE_URL` | Sí | URL del proyecto Supabase |
 | `VITE_SUPABASE_ANON_KEY` | Sí | Clave pública anónima de Supabase |
-| `VITE_CLUB_NAME` | No | Nombre del club (default: Club de Tenis Leoncio Prado) |
+| `VITE_CLUB_NAME` | No | Nombre del club (default: Club de Tenis Leoncio Prado). Es el que se ve en la app, en la pestaña del navegador, como nombre de la app instalada y en los mensajes de WhatsApp |
+| `VITE_CLUB_SHORT_NAME` | No | Texto bajo el icono de la app instalada (default: el nombre del club) |
 | `VITE_WHATSAPP_NUMBER` | No | Número de WhatsApp para notificaciones |
 
 ---

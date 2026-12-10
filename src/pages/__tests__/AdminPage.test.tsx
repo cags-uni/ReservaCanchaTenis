@@ -82,6 +82,15 @@ describe('AdminPage', () => {
     });
   });
 
+  it('names the menu items in Spanish', () => {
+    renderPage();
+    const nav = screen.getByRole('navigation');
+    expect(within(nav).getByRole('button', { name: /^Solicitudes/ })).toHaveTextContent('Solicitudes');
+    expect(within(nav).queryByText('Solicitudes Pendientes')).not.toBeInTheDocument();
+    expect(within(nav).getByText('Auditoría')).toBeInTheDocument();
+    expect(within(nav).queryByText('Audit Log')).not.toBeInTheDocument();
+  });
+
   it('has a Usuarios item in the menu that goes to /admin/users', () => {
     renderPage();
     expect(screen.getByRole('button', { name: /Usuarios/ })).toBeInTheDocument();

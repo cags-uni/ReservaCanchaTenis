@@ -1,11 +1,15 @@
 import { defineConfig } from 'vitest/config';
+import { loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from 'tailwindcss';
 import { serwist } from '@serwist/vite';
 import path from 'path';
+import { clubBranding } from './vite.club-branding';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
+    // Name of the club in the page title and in the manifest of the installed app
+    clubBranding(loadEnv(mode, process.cwd(), 'VITE_')),
     serwist({
       swSrc: 'src/sw.ts',
       swDest: 'sw.js',
@@ -91,4 +95,4 @@ export default defineConfig({
       reporter: ['text', 'json', 'html'],
     }
   }
-});
+}));

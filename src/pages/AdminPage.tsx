@@ -106,11 +106,11 @@ const AdminPage: React.FC = () => {
   // Navigation items with paths for React Router
   const navItems: NavItem[] = [
     { key: 'dashboard', label: 'Dashboard', icon: Icons.dashboard, path: '/admin' },
-    { key: 'requests', label: 'Solicitudes Pendientes', icon: Icons.requests, path: '/admin/pending' },
+    { key: 'requests', label: 'Solicitudes', icon: Icons.requests, path: '/admin/pending' },
     { key: 'calendar', label: 'Calendario', icon: Icons.calendar, path: '/admin/calendar' },
     { key: 'payments', label: 'Pagos', icon: Icons.payments, path: '/admin/payments' },
     { key: 'users', label: 'Usuarios', icon: Icons.user, path: '/admin/users' },
-  { key: 'audit', label: 'Audit Log', icon: Icons.audit, path: '/admin/audit' },
+  { key: 'audit', label: 'Auditoría', icon: Icons.audit, path: '/admin/audit' },
     { key: 'settings', label: 'Configuración', icon: Icons.settings, path: '/admin/settings' },
   ];
 

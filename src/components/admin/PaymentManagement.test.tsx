@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import PaymentManagement from './PaymentManagement';
+import { CLUB_NAME } from '@/lib/club';
 import { PaymentStatus, ReservationStatus, type Reservation } from '@/types';
 
 const mocks = vi.hoisted(() => ({
@@ -289,7 +290,7 @@ describe('PaymentManagement', () => {
       await screen.findByText('Pagos confirmados');
       const text = decodeURIComponent(thanksLink('Juan').href.split('?text=')[1]);
       expect(text).toBe(
-        '\u00a1Hola Juan P\u00e9rez! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. \u00a1Gracias por tu pago!'
+        `\u00a1Hola Juan P\u00e9rez! \u{1F3BE} Te escribimos del ${CLUB_NAME}. \u00a1Gracias por tu pago!`
       );
       expect(thanksLink('Juan').href).toContain('wa.me/51987654321');
     });
@@ -519,7 +520,7 @@ describe('PaymentManagement', () => {
       fireEvent.change(within(dialog).getByLabelText('Texto del mensaje'), {
         target: { value: 'Te esperamos el viernes.' },
       });
-      expect(preview()).toContain('Leoncio Prado. Te esperamos el viernes.');
+      expect(preview()).toContain(`${CLUB_NAME}. Te esperamos el viernes.`);
       expect(preview()).not.toContain('vemos que el monto es insuficiente');
     });
 

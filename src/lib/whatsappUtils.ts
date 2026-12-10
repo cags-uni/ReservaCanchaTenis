@@ -3,6 +3,7 @@
 
 import { getCountry, splitInternationalPhone } from './phone';
 import { formatHourRange12 } from './dateUtils';
+import { CLUB_NAME } from './club';
 
 // ============================================
 // Constants
@@ -143,7 +144,7 @@ export function generateDirectWhatsAppLink(phone: string): string {
  * One message covers every reservation paid, so it carries no reservation details.
  */
 export function createPaymentThanksMessage(customerName: string): string {
-  return `¡Hola ${customerName}! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. ¡Gracias por tu pago!`;
+  return `¡Hola ${customerName}! \u{1F3BE} Te escribimos del ${CLUB_NAME}. ¡Gracias por tu pago!`;
 }
 
 export type FollowUpTemplateId = 'unpaid' | 'rejected' | 'partial' | 'custom';
@@ -188,7 +189,7 @@ export function createPaymentFollowUpMessage(
   reservations: FollowUpReservationInfo[]
 ): string {
   const text = body.trim();
-  const greeting = `\u00a1Hola ${customerName}! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado.${text ? ` ${text}` : ''}`;
+  const greeting = `\u00a1Hola ${customerName}! \u{1F3BE} Te escribimos del ${CLUB_NAME}.${text ? ` ${text}` : ''}`;
   if (reservations.length === 0) return greeting;
 
   const details = reservations
@@ -225,7 +226,7 @@ export function createConfirmedReservationsMessage(
     .join('\n\n');
   const confirmed = reservations.length === 1 ? 'Tu reserva está confirmada' : 'Tus reservas están confirmadas';
 
-  return `¡Hola ${customerName}! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. ${confirmed}:
+  return `¡Hola ${customerName}! \u{1F3BE} Te escribimos del ${CLUB_NAME}. ${confirmed}:
 
 ${details}
 

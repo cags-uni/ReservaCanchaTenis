@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { Court, SettingsKey } from '@/types';
+import { CLUB_NAME } from '@/lib/club';
 import Button from '../common/Button';
 import Card from '../common/Card';
 import Alert, { AlertType } from '../common/Alert';
@@ -92,7 +93,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
         cancellationPolicy: settingsMap['cancellation_policy'] || '',
         defaultDeposit: parseFloat(settingsMap['default_deposit'] || '0'),
         theme: (settingsMap['theme'] as 'light' | 'dark') || 'light',
-        clubName: settingsMap['club_name'] || '',
+        clubName: CLUB_NAME,
       });
     } catch (error) {
       console.error('Error loading settings:', error);
@@ -224,7 +225,6 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
 
   const handleSaveGeneralSettings = () => {
     void saveSettings([
-      { key: 'club_name', value: settings.clubName },
       { key: 'max_days_advance', value: settings.maxDaysAdvance.toString() },
       { key: 'cancellation_policy', value: settings.cancellationPolicy },
       { key: 'default_deposit', value: settings.defaultDeposit.toString() },
@@ -500,12 +500,16 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onSettingsChange }) => {
                   <input
                     id="club-name"
                     type="text"
-                    className="input"
+                    className="input bg-gray-50 text-gray-600"
                     value={settings.clubName}
-                    onChange={(e) => setSettings({ ...settings, clubName: e.target.value })}
-                    placeholder="Club de Tenis Leoncio Prado"
-                    maxLength={100}
+                    readOnly
+                    aria-describedby="club-name-help"
                   />
+                  <p id="club-name-help" className="mt-1 text-xs text-gray-500">
+                    Solo informativo. El nombre se define al publicar la aplicaci&oacute;n (variable
+                    VITE_CLUB_NAME) y es el que ven los clientes en la pantalla, en la app instalada y en los
+                    mensajes de WhatsApp.
+                  </p>
                 </div>
 
                 {/* Max Days Advance */}

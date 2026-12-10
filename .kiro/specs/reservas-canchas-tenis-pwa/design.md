@@ -81,12 +81,13 @@ sequenceDiagram
 ```
 src/
 ├── components/
-│   ├── common/        Button, Card, Modal, Alert, Spinner, Skeleton*, Toast*, EmptyState,
+│   ├── common/        Button, Card, Modal, Alert, Spinner, Skeleton, Toast*,
 │   │                  ErrorBoundary, ProtectedRoute, PhoneField, WhatsAppButton, ClubLogo,
-│   │                  Avatar, AvatarModal, ChangePasswordModal, ComprobanteGallery, ...
+│   │                  Avatar, AvatarModal, ChangePasswordModal, EditProfileModal,
+│   │                  ComprobanteGallery, ...
 │   ├── layout/        TopBar (logo, club name, user menu: photo, change password, sign out)
-│   ├── calendar/      CalendarView, CourtSelector, MonthCalendar, TimeSlot, BlockedSlot
-│   ├── reservation/   ReservationSummary, PaymentSection, UploadComprobanteModal
+│   ├── calendar/      MonthCalendar
+│   ├── reservation/   UploadComprobanteModal
 │   ├── admin/         AdminDashboard, AdminCalendar, PendingRequests (Reservas por Confirmar),
 │   │                  PaymentManagement, UserManagement, ClientMessageModal,
 │   │                  DirectReservationModal, BlockSlotModal, AuditLogViewer
@@ -96,12 +97,12 @@ src/
 │                      useMediaQuery, useUserReservations, useAdminReservations, useFareRanges, ...
 ├── lib/               supabase, dateUtils, phone, whatsappUtils, currencyUtils, club, payments, ...
 ├── api/               reservation, comprobantes, avatar, auditLog, settings
-├── utils/             databaseErrors, networkErrors, errorLogging, pricing, validation
+├── utils/             databaseErrors, errorLogging, validation
 ├── pages/             CalendarPage (home), ReservationPage (summary), MyReservationsPage,
 │                      LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage,
 │                      AdminPage, SettingsPage
 ├── routes.tsx         route table (lazy pages, ProtectedRoute)
-└── serwist-config.ts
+└── sw.ts              service worker (Serwist)
 ```
 
 ### Routes
@@ -298,6 +299,7 @@ Skeletons appear on the first load; the administrator dashboard does not replace
 - Environment variables per Vercel environment: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, optional `VITE_CLUB_NAME` and club contact values.
 - Vite `manualChunks` splits vendor code; terser minifies.
 - SQL migrations (`supabase/migrations/*.sql`) are run by hand in the Supabase SQL editor. Redirect URLs for password recovery are configured in Authentication > URL Configuration.
+- **Name of the club.** One source: `VITE_CLUB_NAME`, read by `src/lib/club.ts` (`CLUB_NAME`) for the screens and the WhatsApp messages, and by the build for the page and the installed app. Its default lives in `src/lib/clubDefaults.ts`, a file with no imports so `vite.config.ts` can use it. `vite.club-branding.ts` is a Vite plugin that (1) replaces the tokens `%CLUB_NAME%` and `%CLUB_SHORT_NAME%` in `index.html` (title, description, iOS home-screen title), and (2) writes `manifest.webmanifest` to the build, serving it in development too, from `buildManifest` (`src/lib/manifest.ts`). There are no static manifests in `public/`, so the installed app is named after the club of each environment. `VITE_CLUB_SHORT_NAME` is optional and sets the label under the icon. A test fails if the club's name is written in a source file other than `clubDefaults.ts`. In Configuración the name is read-only and informative; the `club_name` row of `settings` is neither read nor written by the app.
 - `scripts/generate-logo-icons.mjs` builds the PWA icons from `scripts/logo-source.png` (shadows, brightness and saturation adjusted); `src/assets/logo.png` is the in-app logo.
 
 ## Known limitations and decisions
@@ -309,6 +311,7 @@ Skeletons appear on the first load; the administrator dashboard does not replace
 4b. **Cancelling a paid reservation.** It is allowed, with a warning, but the money is settled outside the app. The paid amount still counts in "Total Recaudado" of Pagos.
 5. **Phone in the profile.** The profile is the only source of the user's phone. The trigger `handle_new_user` (migration 08) copies the phone given at registration into `profiles.phone` (international format only); profiles created before it were completed by hand. A user who registered without a phone has an empty field in the reservation form. No screen lets a user change the phone yet.
 6. **Reservation page client.** The reservation summary requires a session; the selection survives only for the browser session.
+7. **Settings screens that are built but not reachable.** `ContactConfig` (Yape and Plin numbers, address, social links, club WhatsApp) and `FareRangesManager` (fare ranges) exist with their tests, but no screen mounts them: Configuración has only the tabs Canchas, Horarios and General. Until they are added as tabs, those values are changed in the database. Requirements 17 and 18 depend on them.
 
 ## Correctness Properties
 

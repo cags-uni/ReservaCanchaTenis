@@ -79,6 +79,9 @@ describe('UserManagement', () => {
       respond([ME, CARLA]);
       await renderPage();
       const row = (await screen.findByText('Carla Cliente')).closest('tr') as HTMLElement;
+      // Registered on 2026-01-10 (a full timestamp from the database, not a bare date)
+      expect(within(row).getByText('10/01/2026')).toBeInTheDocument();
+      expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
 
       expect(within(row).getByText('carla@mail.com')).toBeInTheDocument();
       expect(within(row).getByText('Cliente')).toBeInTheDocument();

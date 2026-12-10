@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ContactConfig from './ContactConfig';
+import { CLUB_NAME } from '@/lib/club';
 
 // settings -> select('key, value') | upsert(rows, { onConflict: 'key' })
 // storage  -> storage.from('public').upload(path, file, opts) / getPublicUrl(path)
@@ -111,7 +112,7 @@ describe('ContactConfig', () => {
       const onPreviewUpdate = vi.fn();
       await renderConfig({ onPreviewUpdate });
       expect(onPreviewUpdate).toHaveBeenCalledWith(
-        expect.objectContaining({ club_name: 'Club de Tenis Test', yape_number: '999999999' })
+        expect.objectContaining({ club_name: CLUB_NAME, yape_number: '999999999' })
       );
     });
   });
@@ -135,7 +136,8 @@ describe('ContactConfig', () => {
   describe('Business Information Section', () => {
     it('shows the saved values in labelled fields', async () => {
       await renderConfig();
-      expect(screen.getByLabelText('Nombre del Club')).toHaveValue('Club de Tenis Test');
+      // The club name comes from the environment, not from the stored 'club_name'
+      expect(screen.getByLabelText('Nombre del Club')).toHaveValue(CLUB_NAME);
       expect(screen.getByLabelText('Direcci\u00f3n')).toHaveValue('Av. Test 123');
       expect(screen.getByLabelText('Tel\u00e9fono')).toHaveValue('+51 999 999 999');
       expect(screen.getByLabelText('Correo Electr\u00f3nico')).toHaveValue('test@club.com');
@@ -144,10 +146,20 @@ describe('ContactConfig', () => {
     it('lets the admin edit a field', async () => {
       const user = userEvent.setup();
       await renderConfig();
+      const address = screen.getByLabelText('Direcci\u00f3n');
+      await user.clear(address);
+      await user.type(address, 'Av. Nueva 456');
+      expect(address).toHaveValue('Av. Nueva 456');
+    });
+
+    it('shows the club name as information only', async () => {
+      const user = userEvent.setup();
+      await renderConfig();
       const name = screen.getByLabelText('Nombre del Club');
-      await user.clear(name);
-      await user.type(name, 'Otro Club');
-      expect(name).toHaveValue('Otro Club');
+      expect(name).toHaveAttribute('readonly');
+      expect(screen.getByText(/Solo informativo/)).toHaveTextContent('VITE_CLUB_NAME');
+      await user.type(name, 'Otro');
+      expect(name).toHaveValue(CLUB_NAME);
     });
   });
 
@@ -214,10 +226,12 @@ describe('ContactConfig', () => {
 
       // Without onConflict a second save would fail with a duplicate key error
       expect(options).toEqual({ onConflict: 'key' });
-      expect(rows).toHaveLength(16);
+      // Every key but club_name, which comes from the environment
+      expect(rows).toHaveLength(15);
+      expect(rows.map((r: { key: string }) => r.key)).not.toContain('club_name');
       expect(rows).toEqual(
         expect.arrayContaining([
-          { key: 'club_name', value: 'Club de Tenis Test' },
+          { key: 'club_address', value: 'Av. Test 123' },
           { key: 'yape_number', value: '999999999' },
           { key: 'whatsapp_number', value: '+51 999 888 777' },
         ])
@@ -227,14 +241,13 @@ describe('ContactConfig', () => {
     it('saves what the admin edited', async () => {
       const user = userEvent.setup();
       await renderConfig();
-      const name = screen.getByLabelText('Nombre del Club');
-      await user.clear(name);
-      await user.type(name, 'Otro Club');
+      const address = screen.getByLabelText('Direcci\u00f3n');
+      await user.clear(address);
+      await user.type(address, 'Av. Nueva 456');
       fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
-
       await waitFor(() => expect(settingsTable.upsert).toHaveBeenCalled());
       expect(settingsTable.upsert.mock.calls[0][0]).toEqual(
-        expect.arrayContaining([{ key: 'club_name', value: 'Otro Club' }])
+        expect.arrayContaining([{ key: 'club_address', value: 'Av. Nueva 456' }])
       );
     });
 
@@ -245,7 +258,7 @@ describe('ContactConfig', () => {
 
       await waitFor(() => expect(settingsTable.upsert).toHaveBeenCalled());
       expect(settingsTable.upsert.mock.calls[0][0]).toEqual(
-        expect.arrayContaining([{ key: 'club_name', value: null }])
+        expect.arrayContaining([{ key: 'club_address', value: null }])
       );
     });
 
@@ -284,7 +297,7 @@ describe('ContactConfig', () => {
 
     it('shows the club data', async () => {
       await enablePreview();
-      expect(screen.getByRole('heading', { name: 'Club de Tenis Test' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: CLUB_NAME })).toBeInTheDocument();
       expect(screen.getByText('Av. Test 123')).toBeInTheDocument();
       expect(screen.getByText('+51 999 999 999')).toBeInTheDocument();
       expect(screen.getByText('test@club.com')).toBeInTheDocument();
@@ -317,12 +330,11 @@ describe('ContactConfig', () => {
       await renderConfig({ onPreviewUpdate });
       fireEvent.click(screen.getByLabelText('Vista previa'));
 
-      const name = screen.getByLabelText('Nombre del Club');
-      await user.clear(name);
-      await user.type(name, 'X');
-
-      expect(screen.getByRole('heading', { name: 'X' })).toBeInTheDocument();
-      expect(onPreviewUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ club_name: 'X' }));
+      const address = screen.getByLabelText('Direcci\u00f3n');
+      await user.clear(address);
+      await user.type(address, 'X');
+      expect(screen.getByText('X')).toBeInTheDocument();
+      expect(onPreviewUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ club_address: 'X' }));
     });
   });
 

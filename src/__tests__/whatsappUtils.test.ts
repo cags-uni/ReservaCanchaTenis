@@ -1,5 +1,6 @@
 // Tests for whatsappUtils.ts
 
+import { CLUB_NAME } from '../lib/club';
 import {
   toWhatsAppNumber,
   formatPhoneForWhatsApp,
@@ -182,7 +183,7 @@ describe('whatsappUtils', () => {
         res('Cancha 1', '15/01/2024', 9, 50),
         res('Cancha 2', '16/01/2024', 18, 40),
       ]);
-      expect(message.startsWith('\u00a1Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. Falta tu pago:\n\n')).toBe(true);
+      expect(message.startsWith(`\u00a1Hola Juan! \u{1F3BE} Te escribimos del ${CLUB_NAME}. Falta tu pago:\n\n`)).toBe(true);
       expect(message).toContain('\u{1F3DF}\uFE0F Cancha: Cancha 1');
       expect(message).toContain('\u{1F550} Hora: 9:00 - 10:00 AM');
       expect(message).toContain('\u{1F4B0} Monto: S/ 50.00');
@@ -192,13 +193,13 @@ describe('whatsappUtils', () => {
 
     it('works without reservations', () => {
       expect(createPaymentFollowUpMessage('Juan', 'Hola de nuevo.', [])).toBe(
-        '\u00a1Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. Hola de nuevo.'
+        `\u00a1Hola Juan! \u{1F3BE} Te escribimos del ${CLUB_NAME}. Hola de nuevo.`
       );
     });
 
     it('works without a text', () => {
       const message = createPaymentFollowUpMessage('Juan', '   ', [res('Cancha 1', '15/01/2024', 9, 50)]);
-      expect(message).toContain('Leoncio Prado.\n\n\u{1F3DF}');
+      expect(message).toContain(`${CLUB_NAME}.\n\n\u{1F3DF}`);
     });
 
     it('offers the reminder, rejected, partial and own-text templates', () => {
@@ -210,7 +211,7 @@ describe('whatsappUtils', () => {
   describe('createPaymentThanksMessage', () => {
     it('thanks the customer for the payment', () => {
       expect(createPaymentThanksMessage('Juan')).toBe(
-        '¡Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado. ¡Gracias por tu pago!'
+        `¡Hola Juan! \u{1F3BE} Te escribimos del ${CLUB_NAME}. ¡Gracias por tu pago!`
       );
     });
   });
@@ -220,7 +221,7 @@ describe('whatsappUtils', () => {
       const message = createConfirmedReservationsMessage('Juan', [
         { courtName: 'Cancha 2', date: '15/01/2024', hour: 18 },
       ]);
-      expect(message).toContain('¡Hola Juan! \u{1F3BE} Te escribimos del Club de Tenis Leoncio Prado.');
+      expect(message).toContain(`¡Hola Juan! \u{1F3BE} Te escribimos del ${CLUB_NAME}.`);
       expect(message).toContain('Tu reserva está confirmada:');
       expect(message).toContain('\u{1F3DF}\uFE0F Cancha: Cancha 2');
       expect(message).toContain('\u{1F4C5} Fecha: 15/01/2024');

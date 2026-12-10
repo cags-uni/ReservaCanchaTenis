@@ -7,6 +7,7 @@ import {
   useCallback,
 } from 'react';
 import type { FareRange } from '@/types';
+import { CLUB_NAME } from '@/lib/club';
 import {
   getSettings,
   updateSettings,
@@ -220,7 +221,7 @@ export function useBusinessHours() {
 export function useContactSettings() {
   const { settings } = useSettings();
   return {
-    clubName: settings.club_name,
+    clubName: CLUB_NAME,
     address: settings.address,
     phone: settings.phone,
     email: settings.email,

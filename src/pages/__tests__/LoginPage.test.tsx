@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import LoginPage from '../LoginPage';
+import { CLUB_NAME } from '@/lib/club';
 
 const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
@@ -66,7 +67,7 @@ describe('LoginPage', () => {
   it('shows the club name', () => {
     renderLogin();
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Club de Tenis Leoncio Prado' })
+      screen.getByRole('heading', { level: 1, name: CLUB_NAME })
     ).toBeInTheDocument();
   });
 

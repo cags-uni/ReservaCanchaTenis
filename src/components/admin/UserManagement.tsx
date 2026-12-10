@@ -183,6 +183,10 @@ const UserManagement: React.FC = () => {
     </span>
   );
 
+  // formatDateToDD_MM_AAAA reads a "YYYY-MM-DD" string; the database returns a full timestamp,
+  // so it gets a Date (shown in the Lima time zone)
+  const registeredOn = (target: ManagedUser) => formatDateToDD_MM_AAAA(new Date(target.createdAt));
+
   const lastSignIn = (target: ManagedUser) =>
     target.lastSignInAt ? formatAuditDate(target.lastSignInAt) : 'Nunca';
 
@@ -276,7 +280,7 @@ const UserManagement: React.FC = () => {
                   <span className="shrink-0">{roleBadge(u)}</span>
                 </div>
                 <p className="text-xs text-gray-500">
-                  Registrado el {formatDateToDD_MM_AAAA(u.createdAt)} &middot; &Uacute;ltimo ingreso: {lastSignIn(u)}
+                  Registrado el {registeredOn(u)} &middot; &Uacute;ltimo ingreso: {lastSignIn(u)}
                 </p>
                 <div className="flex justify-end">{actionButton(u)}</div>
               </li>
@@ -308,7 +312,7 @@ const UserManagement: React.FC = () => {
                       {u.phone ? formatPhoneForDisplay(u.phone) : '-'}
                     </td>
                     <td className="px-4 py-4">{roleBadge(u)}</td>
-                    <td className="px-4 py-4 text-sm text-gray-600">{formatDateToDD_MM_AAAA(u.createdAt)}</td>
+                    <td className="px-4 py-4 text-sm text-gray-600">{registeredOn(u)}</td>
                     <td className="px-4 py-4 text-sm text-gray-600">{lastSignIn(u)}</td>
                     <td className="px-4 py-4 text-right">{actionButton(u)}</td>
                   </tr>
