@@ -21,19 +21,11 @@ interface PaymentManagementProps {
   onRefresh?: () => void;
 }
 
-interface PaymentMethod {
-  id: string;
-  label: string;
-  icon: string;
-}
-
-const PAYMENT_METHODS: PaymentMethod[] = [
-  { id: 'yape', label: 'Yape', icon: '📱' },
-  { id: 'plin', label: 'Plin', icon: '📲' },
-  { id: 'bank_transfer', label: 'Transferencia Bancaria', icon: '🏦' },
-  { id: 'cash', label: 'Efectivo', icon: '💵' },
-  { id: 'unknown', label: 'No especificado', icon: '❓' },
-];
+// Clients book up to 60 days ahead, and those reservations are paid before they are played
+const defaultDateRange = () => ({
+  start: format(subDays(new Date(), 30), 'yyyy-MM-dd'),
+  end: format(addDays(new Date(), 60), 'yyyy-MM-dd'),
+});
 
 const STATUS_LABELS: Record<PaymentStatus, { label: string; color: string }> = {
   [PaymentStatus.PENDING]: { label: 'Pendiente', color: 'bg-gray-100 text-gray-700' },
@@ -73,9 +65,6 @@ const TableRowSkeleton: React.FC = () => (
       <Skeleton variant="rectangular" width={80} height={24} className="rounded-full" />
     </td>
     <td className="px-4 py-4">
-      <Skeleton width={80} height={14} />
-    </td>
-    <td className="px-4 py-4">
       <Skeleton variant="rectangular" width={48} height={48} className="rounded-lg" />
     </td>
     <td className="px-4 py-4 text-right">
@@ -113,28 +102,49 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<PaymentStatus | 'all'>('all');
-  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
-  const [dateRange, setDateRange] = useState<{ start: string; end: string }>({
-    start: format(subDays(new Date(), 30), 'yyyy-MM-dd'),
-    // Clients book up to 60 days ahead, and those reservations are paid before they are played
-    end: format(addDays(new Date(), 60), 'yyyy-MM-dd'),
-  });
+  const defaultRange = useMemo(defaultDateRange, []);
+  const [dateRange, setDateRange] = useState<{ start: string; end: string }>(defaultRange);
+  // The first load shows skeletons; later reloads keep the filters on screen so they stay usable
+  const [loadedOnce, setLoadedOnce] = useState(false);
+
+  const filtersActive =
+    searchTerm !== '' ||
+    statusFilter !== 'all' ||
+    dateRange.start !== defaultRange.start ||
+    dateRange.end !== defaultRange.end;
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setDateRange(defaultRange);
+  };
 
   const fetchPayments = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: fetchError } = await supabase
+      // An empty date means no limit on that side
+      const dateLimits = [
+        dateRange.start && `date.gte.${dateRange.start}`,
+        dateRange.end && `date.lte.${dateRange.end}`,
+      ].filter(Boolean);
+
+      let paymentsQuery = supabase
         .from('reservations')
         .select('*')
         // Payment only starts after the administrator confirmed the reservation
-        .neq('status', 'pending_confirmation')
+        .neq('status', 'pending_confirmation');
+      if (dateLimits.length > 0) {
         // The date range, plus every comprobante still waiting for review whatever its date:
-        // they are what the number next to "Pagos" in the menu counts
-        .or(
-          `and(date.gte.${dateRange.start},date.lte.${dateRange.end}),and(status.eq.confirmed,payment_status.eq.voucher_received)`
-        )
-        .order('created_at', { ascending: false });
+        // they are what the number next to "Pagos" in the menu counts. The table only lists
+        // the range; the ones outside it are offered in a notice.
+        paymentsQuery = paymentsQuery.or(
+          `and(${dateLimits.join(',')}),and(status.eq.confirmed,payment_status.eq.voucher_received)`
+        );
+      }
+      const { data, error: fetchError } = await paymentsQuery.order('created_at', {
+        ascending: false,
+      });
 
       if (fetchError) throw new Error(fetchError.message);
       // Blocked hours are stored as reservations but never generate a payment.
@@ -172,6 +182,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       setError(err instanceof Error ? err.message : 'Error al cargar pagos');
     } finally {
       setLoading(false);
+      setLoadedOnce(true);
     }
   }, [dateRange]);
 
@@ -179,8 +190,38 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
     void fetchPayments();
   }, [fetchPayments]);
 
+  const inDateRange = useCallback(
+    (r: Reservation) =>
+      (!dateRange.start || r.date >= dateRange.start) && (!dateRange.end || r.date <= dateRange.end),
+    [dateRange]
+  );
+
+  // Comprobantes waiting for review that the date range leaves out (they count in the menu)
+  const reviewOutsideRange = useMemo(
+    () =>
+      reservations.filter(
+        (r) =>
+          r.status === ReservationStatus.CONFIRMED &&
+          r.payment_status === PaymentStatus.VOUCHER_RECEIVED &&
+          !inDateRange(r)
+      ),
+    [reservations, inDateRange]
+  );
+
+  const showReviewOutsideRange = () => {
+    const dates = reviewOutsideRange.map((r) => r.date).sort();
+    const first = dates[0];
+    const last = dates[dates.length - 1];
+    setDateRange((prev) => ({
+      start: prev.start && prev.start > first ? first : prev.start,
+      end: prev.end && prev.end < last ? last : prev.end,
+    }));
+  };
+
   const filteredReservations = useMemo(() => {
     return reservations.filter((reservation) => {
+      if (!inDateRange(reservation)) return false;
+
       // Filter by search term (customer name, phone, or ID)
       const matchesSearch =
         !searchTerm ||
@@ -192,14 +233,9 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       const matchesStatus =
         statusFilter === 'all' || reservation.payment_status === statusFilter;
 
-      // Filter by payment method (inferred from comprobante or notes)
-      const matchesMethod =
-        paymentMethodFilter === 'all' ||
-        inferPaymentMethod(reservation) === paymentMethodFilter;
-
-      return matchesSearch && matchesStatus && matchesMethod;
+      return matchesSearch && matchesStatus;
     });
-  }, [reservations, searchTerm, statusFilter, paymentMethodFilter]);
+  }, [reservations, searchTerm, statusFilter, inDateRange]);
 
   /** Clients with confirmed payments still to thank, one entry per client. */
   const paidClients = useMemo(() => {
@@ -257,12 +293,6 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
         .reduce((sum, r) => sum + r.price, 0),
     };
   }, [reservations]);
-
-  const inferPaymentMethod = (_reservation: Reservation): string => {
-    // In a real implementation, you might have a payment_method field
-    // For now, we return 'unknown'
-    return 'unknown';
-  };
 
   const handleConfirmPayment = async (reservation: Reservation) => {
     setProcessingId(reservation.id);
@@ -440,7 +470,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   );
 
   const exportToCSV = () => {
-    const headers = ['ID', 'Cliente', 'Teléfono', 'Cancha', 'Fecha', 'Hora', 'Monto', 'Estado', 'Método', 'Creado'];
+    const headers = ['ID', 'Cliente', 'Teléfono', 'Cancha', 'Fecha', 'Hora', 'Monto', 'Estado', 'Creado'];
     const rows = filteredReservations.map((r) => [
       r.id,
       r.customer_name,
@@ -450,7 +480,6 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       `${formatTime(r.start_hour)} - ${formatTime(r.start_hour + 1)}`,
       r.price.toFixed(2),
       getPaymentBadge(r).label,
-      PAYMENT_METHODS.find((m) => m.id === inferPaymentMethod(r))?.label || 'No especificado',
       format(new Date(r.created_at), 'yyyy-MM-dd HH:mm:ss'),
     ]);
 
@@ -502,7 +531,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
   );
 
   // Loading state
-  if (loading && reservations.length === 0) {
+  if (loading && !loadedOnce) {
     return (
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -526,7 +555,6 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cancha / Fecha / Hora</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Monto</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Método</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Comprobante</th>
                   <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Acciones</th>
                 </tr>
@@ -589,28 +617,28 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
       {/* Filters */}
       <Card>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label htmlFor="search" className="sr-only">
+          <div className="min-w-0">
+            <label htmlFor="search" className="mb-1 block text-xs font-medium text-gray-600">
               Buscar
             </label>
             <input
               id="search"
               type="text"
-              placeholder="Buscar cliente, teléfono o ID..."
+              placeholder="Cliente, teléfono o ID..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+              className="w-full min-w-0 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
             />
           </div>
-          <div>
-            <label htmlFor="statusFilter" className="sr-only">
+          <div className="min-w-0">
+            <label htmlFor="statusFilter" className="mb-1 block text-xs font-medium text-gray-600">
               Estado de pago
             </label>
             <select
               id="statusFilter"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as PaymentStatus | 'all')}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+              className="w-full min-w-0 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
             >
               <option value="all">Todos los estados</option>
               <option value="pending">Pendiente</option>
@@ -619,53 +647,52 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
               <option value="rejected">Rechazado</option>
             </select>
           </div>
-          <div>
-            <label htmlFor="methodFilter" className="sr-only">
-              Método de pago
+          <div className="min-w-0">
+            <label htmlFor="dateStart" className="mb-1 block text-xs font-medium text-gray-600">
+              Fecha inicio
             </label>
-            <select
-              id="methodFilter"
-              value={paymentMethodFilter}
-              onChange={(e) => setPaymentMethodFilter(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
-            >
-              <option value="all">Todos los métodos</option>
-              {PAYMENT_METHODS.map((method) => (
-                <option key={method.id} value={method.id}>
-                  {method.icon} {method.label}
-                </option>
-              ))}
-            </select>
+            <input
+              id="dateStart"
+              type="date"
+              value={dateRange.start}
+              max={dateRange.end || undefined}
+              onChange={(e) => setDateRange((prev) => ({ ...prev, start: e.target.value }))}
+              className="w-full min-w-0 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+            />
           </div>
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <label htmlFor="dateStart" className="sr-only">
-                Fecha inicio
-              </label>
-              <input
-                id="dateStart"
-                type="date"
-                value={dateRange.start}
-                onChange={(e) => setDateRange((prev) => ({ ...prev, start: e.target.value }))}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
-              />
-            </div>
-            <div className="flex-1">
-              <label htmlFor="dateEnd" className="sr-only">
-                Fecha fin
-              </label>
-              <input
-                id="dateEnd"
-                type="date"
-                value={dateRange.end}
-                onChange={(e) => setDateRange((prev) => ({ ...prev, end: e.target.value }))}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
-              />
-            </div>
+          <div className="min-w-0">
+            <label htmlFor="dateEnd" className="mb-1 block text-xs font-medium text-gray-600">
+              Fecha fin
+            </label>
+            <input
+              id="dateEnd"
+              type="date"
+              value={dateRange.end}
+              min={dateRange.start || undefined}
+              onChange={(e) => setDateRange((prev) => ({ ...prev, end: e.target.value }))}
+              className="w-full min-w-0 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+            />
           </div>
+        </div>
+        <div className="mt-4 flex justify-end">
+          <Button variant="secondary" size="sm" onClick={resetFilters} disabled={!filtersActive}>
+            Restablecer filtros
+          </Button>
         </div>
       </Card>
 
+      {reviewOutsideRange.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-800 sm:flex-row sm:items-center sm:justify-between">
+          <span>
+            {reviewOutsideRange.length === 1
+              ? 'Hay 1 comprobante por revisar fuera de este rango de fechas.'
+              : `Hay ${reviewOutsideRange.length} comprobantes por revisar fuera de este rango de fechas.`}
+          </span>
+          <Button variant="secondary" size="sm" onClick={showReviewOutsideRange}>
+            Ampliar el rango
+          </Button>
+        </div>
+      )}
       {error && (
         <Alert type="error" dismissible onDismiss={() => setError(null)}>
           {error}
@@ -783,9 +810,6 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                   Estado
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Método
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Comprobante
                 </th>
                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -796,7 +820,7 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
             <tbody className="divide-y divide-gray-200">
               {filteredReservations.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
                     {loading ? 'Cargando...' : 'No se encontraron pagos con los filtros aplicados'}
                   </td>
                 </tr>
@@ -823,11 +847,6 @@ const PaymentManagement: React.FC<PaymentManagementProps> = ({ onRefresh }) => {
                     <td className="px-4 py-4">
                       <span className={`px-2 py-1 text-xs font-medium rounded-full ${getPaymentBadge(reservation).color}`}>
                         {getPaymentBadge(reservation).label}
-                      </span>
-                    </td>
-                    <td className="px-4 py-4">
-                      <span className="text-sm text-gray-500">
-                        {PAYMENT_METHODS.find((m) => m.id === inferPaymentMethod(reservation))?.label || 'No especificado'}
                       </span>
                     </td>
                     <td className="px-4 py-4">

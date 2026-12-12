@@ -99,6 +99,9 @@ const rowOf = (name: string) => screen.getByText(name).closest('tr') as HTMLElem
 
 describe('PaymentManagement', () => {
   beforeEach(() => {
+    // The default date range is relative to today: pin it so the fixtures (June 2026) fall inside
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-17T12:00:00Z'));
     vi.clearAllMocks();
     mocks.rows = [IN_REVIEW, UNPAID];
     mocks.paidRows = [];
@@ -116,7 +119,10 @@ describe('PaymentManagement', () => {
     mocks.rejectPayment.mockResolvedValue({ success: true });
     mocks.rejectComprobante.mockResolvedValue({ success: true });
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   it('leaves out the requests the administrator has not confirmed yet', async () => {
     render(<PaymentManagement />);
@@ -157,7 +163,78 @@ describe('PaymentManagement', () => {
     expect(await screen.findByText('Rosa Lima')).toBeInTheDocument();
   });
 
-  describe('Same count as the menu', () => {
+  describe('Filters', () => {
+    const OLD = make({ id: 'o1', customer_name: 'Luis Antiguo', date: '2026-01-10', payment_status: PaymentStatus.PAID });
+    const OLD_REVIEW = make({ id: 'o2', customer_name: 'Marta Lejana', date: '2026-01-12' });
+
+    it('lists only the payments inside the date range', async () => {
+      mocks.rows = [UNPAID, OLD];
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      expect(screen.queryByText('Luis Antiguo')).not.toBeInTheDocument();
+    });
+
+    it('applies a new date range to the list', async () => {
+      mocks.rows = [UNPAID, OLD];
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+
+      fireEvent.change(screen.getByLabelText('Fecha inicio'), { target: { value: '2026-01-01' } });
+      fireEvent.change(screen.getByLabelText('Fecha fin'), { target: { value: '2026-01-31' } });
+
+      expect(await screen.findByText('Luis Antiguo')).toBeInTheDocument();
+      expect(screen.queryByText('Ana Torres')).not.toBeInTheDocument();
+    });
+
+    it('keeps the filters on screen while an empty range reloads', async () => {
+      mocks.rows = [];
+      render(<PaymentManagement />);
+      await screen.findByLabelText('Fecha inicio');
+      fireEvent.change(screen.getByLabelText('Fecha inicio'), { target: { value: '2026-06-01' } });
+      expect(screen.getByLabelText('Fecha inicio')).toBeInTheDocument();
+    });
+
+    it('no longer offers a payment method filter', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      expect(screen.queryByLabelText('Método de pago')).not.toBeInTheDocument();
+    });
+
+    it('warns about comprobantes to review outside the range and widens it on request', async () => {
+      mocks.rows = [UNPAID, OLD_REVIEW];
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      expect(screen.queryByText('Marta Lejana')).not.toBeInTheDocument();
+      expect(screen.getByText(/1 comprobante por revisar fuera de este rango/)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Ampliar el rango' }));
+
+      expect(await screen.findByText('Marta Lejana')).toBeInTheDocument();
+      expect(screen.getByLabelText('Fecha inicio')).toHaveValue('2026-01-12');
+      expect(screen.queryByText(/fuera de este rango/)).not.toBeInTheDocument();
+    });
+
+    it('restores every filter with "Restablecer filtros"', async () => {
+      render(<PaymentManagement />);
+      await screen.findByText('Ana Torres');
+      const reset = screen.getByRole('button', { name: 'Restablecer filtros' });
+      expect(reset).toBeDisabled();
+
+      fireEvent.change(screen.getByLabelText('Buscar'), { target: { value: 'zzz' } });
+      fireEvent.change(screen.getByLabelText('Estado de pago'), { target: { value: 'paid' } });
+      fireEvent.change(screen.getByLabelText('Fecha fin'), { target: { value: '2026-07-01' } });
+      expect(reset).toBeEnabled();
+
+      fireEvent.click(reset);
+
+      expect(screen.getByLabelText('Buscar')).toHaveValue('');
+      expect(screen.getByLabelText('Estado de pago')).toHaveValue('all');
+      expect(screen.getByLabelText('Fecha inicio')).toHaveValue('2026-05-18');
+      expect(screen.getByLabelText('Fecha fin')).toHaveValue('2026-08-16');
+      expect(reset).toBeDisabled();
+      expect(await screen.findByText('Ana Torres')).toBeInTheDocument();
+    });
+  });  describe('Same count as the menu', () => {
     // The number next to "Pagos" counts every confirmed reservation with a comprobante in review
     it('lists the reservations of the next 60 days, not only up to today', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
