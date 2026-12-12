@@ -79,7 +79,7 @@ describe('PaymentInstructions', () => {
     expect(screen.getByText(/a\u00fan no public\u00f3 sus cuentas de pago/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Consultar al club por WhatsApp' })).toHaveAttribute(
       'href',
-      expect.stringContaining('https://wa.me/51999888777?text=')
+      expect.stringContaining('https://web.whatsapp.com/send?phone=51999888777&text=')
     );
   });
 

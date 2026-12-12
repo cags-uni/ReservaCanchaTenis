@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document describes the technical design of the reservation PWA of Club de Tenis Leoncio Prado. Clients book one or several one-hour blocks of the two courts in a single request, the administrator confirms the request, and the client then pays by uploading one or more comprobantes (payment receipts). The administrator panel covers a consolidated calendar, the "Reservas por Confirmar" list, payments, audit log and settings. WhatsApp messages are prepared in the app and opened with `wa.me` links; nothing is sent automatically.
+This document describes the technical design of the reservation PWA of Club de Tenis Leoncio Prado. Clients book one or several one-hour blocks of the two courts in a single request, the administrator confirms the request, and the client then pays by uploading one or more comprobantes (payment receipts). The administrator panel covers a consolidated calendar, the "Reservas por Confirmar" list, payments, audit log and settings. WhatsApp messages are prepared in the app and opened with WhatsApp links; nothing is sent automatically.
 
 It reflects the system as built. Requirement numbers refer to `requirements.md`.
 
@@ -23,7 +23,7 @@ graph TD
     Supabase --> DB[(PostgreSQL + RLS)]
     Supabase --> Auth[Auth]
     Supabase --> Storage[Storage: comprobantes, avatars]
-    Client -->|wa.me links, opened by the admin| WhatsApp[WhatsApp app]
+    Client -->|WhatsApp links, opened by the admin| WhatsApp[WhatsApp app]
     Auth -->|recovery email with link| Mail[User mailbox]
     Mail -->|/restablecer-contrasena| Client
     subgraph PWA
@@ -269,7 +269,7 @@ The number on the "Reservas por Confirmar" menu item, the dashboard cards and th
 
 ## WhatsApp messages (Req. 11)
 
-All text lives in `src/lib/whatsappUtils.ts`. Links are `https://wa.me/<digits>?text=<encoded>`; `toWhatsAppNumber` accepts `+` international numbers, legacy 9-digit Peruvian numbers (prefix 51) and numbers that already include their country code.
+All text lives in `src/lib/whatsappUtils.ts`. Links are `https://web.whatsapp.com/send?phone=<digits>&text=<encoded>` on desktop and `https://api.whatsapp.com/send?...` on phones (not `wa.me`, whose redirect garbles emojis in WhatsApp Web); `toWhatsAppNumber` accepts `+` international numbers, legacy 9-digit Peruvian numbers (prefix 51) and numbers that already include their country code.
 
 | Function | Used in | Text |
 |----------|---------|------|

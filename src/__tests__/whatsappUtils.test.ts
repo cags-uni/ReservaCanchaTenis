@@ -126,9 +126,9 @@ describe('whatsappUtils', () => {
   // ============================================
 
   describe('generateWhatsAppLink', () => {
-    it('includes the country code so wa.me can open the chat', () => {
+    it('includes the country code so WhatsApp can open the chat', () => {
       const link = generateWhatsAppLink('999888777', 'Hola');
-      expect(link).toBe('https://wa.me/51999888777?text=Hola');
+      expect(link).toBe('https://web.whatsapp.com/send?phone=51999888777&text=Hola');
     });
 
     it('URL encodes the message', () => {
@@ -141,15 +141,35 @@ describe('whatsappUtils', () => {
       expect(link).toContain('%C2%BF');
     });
 
+    it('goes straight to WhatsApp Web on desktop (not wa.me) and keeps emojis encoded as UTF-8', () => {
+      const link = generateWhatsAppLink('999888777', '\u{1F3BE} \u{1F3DF}\uFE0F');
+      expect(link.startsWith('https://web.whatsapp.com/send?phone=51999888777&text=')).toBe(true);
+      expect(link).not.toContain('wa.me');
+      expect(link).toContain('%F0%9F%8E%BE');
+    });
+
+    it('uses api.whatsapp.com on phones so the WhatsApp app opens', () => {
+      const spy = vi
+        .spyOn(navigator, 'userAgent', 'get')
+        .mockReturnValue('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Mobile Safari/537.36');
+      try {
+        expect(generateWhatsAppLink('999888777', 'Hola')).toBe(
+          'https://api.whatsapp.com/send?phone=51999888777&text=Hola'
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('accepts the international format used by new reservations', () => {
       expect(generateWhatsAppLink('+51999888777', 'Test')).toBe(
-        'https://wa.me/51999888777?text=Test'
+        'https://web.whatsapp.com/send?phone=51999888777&text=Test'
       );
     });
 
     it('works for numbers from other countries', () => {
       expect(generateWhatsAppLink('+57 300 123 4567', 'Test')).toBe(
-        'https://wa.me/573001234567?text=Test'
+        'https://web.whatsapp.com/send?phone=573001234567&text=Test'
       );
     });
   });

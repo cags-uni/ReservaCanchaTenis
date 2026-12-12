@@ -10,6 +10,16 @@ import { CLUB_NAME } from './club';
 // ============================================
 
 const WHATSAPP_API_BASE = 'https://wa.me';
+/** Link with a pre-filled message (phones: opens the WhatsApp app). */
+const WHATSAPP_SEND_URL = 'https://api.whatsapp.com/send';
+/**
+ * Same link for desktop browsers. It goes straight to WhatsApp Web: the
+ * wa.me / api.whatsapp.com redirects to Web are what garble emojis.
+ */
+const WHATSAPP_WEB_SEND_URL = 'https://web.whatsapp.com/send';
+
+const isMobileDevice = (): boolean =>
+  typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 /** Peru. Assumed for numbers saved without a country code (legacy data). */
 const COUNTRY_CODE = '51';
 
@@ -119,11 +129,16 @@ export function addCountryCode(phone: string): string {
  * @param phone - Phone number in any supported format
  * @param message - Message to pre-fill
  * @returns Full WhatsApp URL
- * @example generateWhatsAppLink("999888777", "Hola") -> "https://wa.me/51999888777?text=Hola"
+ * @example generateWhatsAppLink("999888777", "Hola")
+ *   -> "https://api.whatsapp.com/send?phone=51999888777&text=Hola" (phone)
+ *   -> "https://web.whatsapp.com/send?phone=51999888777&text=Hola" (desktop)
+ *
+ * Not wa.me: on desktop its redirect to WhatsApp Web shows emojis as "�".
  */
 export function generateWhatsAppLink(phone: string, message: string): string {
   const encodedMessage = encodeURIComponent(message);
-  return `${WHATSAPP_API_BASE}/${toWhatsAppNumber(phone)}?text=${encodedMessage}`;
+  const base = isMobileDevice() ? WHATSAPP_SEND_URL : WHATSAPP_WEB_SEND_URL;
+  return `${base}?phone=${toWhatsAppNumber(phone)}&text=${encodedMessage}`;
 }
 
 /**
@@ -249,4 +264,4 @@ export function isValidWhatsAppNumber(phone: string): boolean {
 // Constants Export
 // ============================================
 
-export { WHATSAPP_API_BASE, COUNTRY_CODE };
+export { WHATSAPP_API_BASE, WHATSAPP_SEND_URL, WHATSAPP_WEB_SEND_URL, COUNTRY_CODE };

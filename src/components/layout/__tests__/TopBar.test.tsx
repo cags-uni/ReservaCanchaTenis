@@ -116,8 +116,8 @@ describe('TopBar', () => {
       const help = screen.getByRole('link', { name: '\u00bfNecesitas ayuda?' });
 
       const href = help.getAttribute('href') as string;
-      expect(href.startsWith('https://wa.me/51999888777?text=')).toBe(true);
-      expect(decodeURIComponent(href.split('?text=')[1])).toBe('Hola, necesito ayuda con mi reserva.');
+      expect(href.startsWith('https://web.whatsapp.com/send?phone=51999888777&text=')).toBe(true);
+      expect(decodeURIComponent(href.split('&text=')[1])).toBe('Hola, necesito ayuda con mi reserva.');
       expect(help).toHaveAttribute('target', '_blank');
       expect(help.getAttribute('rel')).toContain('noopener');
     });

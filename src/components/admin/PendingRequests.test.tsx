@@ -300,7 +300,7 @@ describe('PendingRequests', () => {
     const whatsappHref = (name: string) =>
       (screen.getByRole('link', { name: new RegExp('WhatsApp a ' + name) }) as HTMLAnchorElement).href;
     const whatsappText = (name: string) =>
-      decodeURIComponent(whatsappHref(name).split('?text=')[1]);
+      decodeURIComponent(whatsappHref(name).split('&text=')[1]);
 
     it('does not offer it until a request of the client is confirmed', async () => {
       renderPage();

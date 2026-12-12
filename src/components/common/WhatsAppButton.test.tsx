@@ -3,21 +3,21 @@ import { render, screen } from '@testing-library/react';
 import WhatsAppButton from './WhatsAppButton';
 
 describe('WhatsAppButton', () => {
-  it('links to wa.me with the country code and the encoded message', () => {
+  it('links to WhatsApp with the country code and the encoded message', () => {
     render(<WhatsAppButton phone="+51987654321" message="Hola mundo" />);
 
     const link = screen.getByRole('link');
-    expect(link).toHaveAttribute('href', 'https://wa.me/51987654321?text=Hola%20mundo');
+    expect(link).toHaveAttribute('href', 'https://web.whatsapp.com/send?phone=51987654321&text=Hola%20mundo');
   });
 
   it('adds the Peruvian code to legacy numbers saved without it', () => {
     render(<WhatsAppButton phone="987654321" message="Hola" />);
-    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://wa.me/51987654321?text=Hola');
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://web.whatsapp.com/send?phone=51987654321&text=Hola');
   });
 
   it('keeps the code of other countries', () => {
     render(<WhatsAppButton phone="+573001234567" message="Hola" />);
-    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://wa.me/573001234567?text=Hola');
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://web.whatsapp.com/send?phone=573001234567&text=Hola');
   });
 
   it('opens in a new tab without leaking the opener', () => {

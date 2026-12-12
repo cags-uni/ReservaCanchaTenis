@@ -230,7 +230,7 @@ El log de auditoría se almacena en tabla `reservation_audit_log`. La lista de a
 
 #### Criterios de Aceptación
 
-1. THE Sistema SHALL generar enlaces `wa.me/NUMERO?text=MENSAJE` con el número en formato internacional (código de país incluido; los números peruanos de 9 dígitos sin código se completan con 51) y el mensaje codificado.
+1. THE Sistema SHALL generar enlaces `https://web.whatsapp.com/send?phone=NUMERO&text=MENSAJE` en computadora y `https://api.whatsapp.com/send?phone=NUMERO&text=MENSAJE` en celular (que conservan los emojis) con el número en formato internacional (código de país incluido; los números peruanos de 9 dígitos sin código se completan con 51) y el mensaje codificado.
 2. THE Sistema SHALL mostrar el botón de WhatsApp solo si el número es válido (10 a 15 dígitos con código de país).
 3. WHEN el administrador usa el botón de "Reservas por Confirmar", THE Sistema SHALL abrir un mensaje con la plantilla "¡Hola {nombre}! 🎾 Te escribimos del Club de Tenis Leoncio Prado. Tu reserva está confirmada:" (o "Tus reservas están confirmadas:" si son varias), seguida de un bloque por reserva con cancha (🏟️), fecha (📅) y rango de hora (🕐), y cerrando con "¡Disfruta del tenis!".
 4. WHEN el administrador confirma el pago de una o varias reservas de un cliente en Pagos, THE Sistema SHALL mostrar un solo botón por cliente con el mensaje "¡Hola {nombre}! 🎾 Te escribimos del Club de Tenis Leoncio Prado. ¡Gracias por tu pago!", y mantenerlo hasta que el administrador pulse "Mensaje Enviado" (se guarda en `payment_notified_at`), aunque recargue la página, cambie el rango de fechas o use otro dispositivo.

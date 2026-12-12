@@ -288,11 +288,11 @@ describe('PaymentManagement', () => {
       render(<PaymentManagement />);
 
       await screen.findByText('Pagos confirmados');
-      const text = decodeURIComponent(thanksLink('Juan').href.split('?text=')[1]);
+      const text = decodeURIComponent(thanksLink('Juan').href.split('&text=')[1]);
       expect(text).toBe(
         `\u00a1Hola Juan P\u00e9rez! \u{1F3BE} Te escribimos del ${CLUB_NAME}. \u00a1Gracias por tu pago!`
       );
-      expect(thanksLink('Juan').href).toContain('wa.me/51987654321');
+      expect(thanksLink('Juan').href).toContain('phone=51987654321');
     });
 
     it('appears after the administrator confirms a payment', async () => {
@@ -541,8 +541,8 @@ describe('PaymentManagement', () => {
       const dialog = await open('Ana Torres');
 
       const link = within(dialog).getByRole('link', { name: /WhatsApp a Ana Torres/ }) as HTMLAnchorElement;
-      expect(link.href).toContain('wa.me/51987654321');
-      expect(decodeURIComponent(link.href.split('?text=')[1])).toBe(preview());
+      expect(link.href).toContain('phone=51987654321');
+      expect(decodeURIComponent(link.href.split('&text=')[1])).toBe(preview());
     });
 
     it('closes without sending anything', async () => {
