@@ -176,7 +176,7 @@ Tablas `payment_vouchers` y `payment_voucher_reservations`. El administrador ve 
 2. THE Sistema SHALL separar visualmente reservas futuras (pendientes y confirmadas) de reservas pasadas (completadas, rechazadas, canceladas).
 3. THE Sistema SHALL mostrar para cada reserva: fecha, rango de hora, cancha, estado de reserva, estado de pago, motivo de rechazo si lo hay y acciones disponibles según estado.
 4. WHEN una reserva está confirmada y sin pago, THE Sistema SHALL ofrecer subir comprobante (Requisito 7).
-5. WHEN el cliente cancela una reserva propia, THE Sistema SHALL solicitar un motivo, liberar el bloque y registrar la operación mediante la función `cancel_own_reservation`.
+5. THE Sistema SHALL NOT permitir al cliente cancelar por sí mismo. En cada reserva que aún no empezó y no está cancelada (pagada o no), THE Sistema SHALL ofrecer un ícono de WhatsApp que abre un chat con el club con un mensaje que incluye cancha, fecha, hora, monto y estado de la reserva; el administrador decide y la cancela desde el Calendario (Requisito 14). No se ofrece en reservas pasadas, ya empezadas o canceladas.
 6. WHEN el cliente no tiene reservas, THE Sistema SHALL mostrar mensaje indicando la ausencia de reservas con opción de crear una.
 
 ---
@@ -286,7 +286,7 @@ Funciones en `src/lib/whatsappUtils.ts`: `createConfirmedReservationsMessage`, `
 5. WHEN una reserva se cancela, THE Sistema SHALL liberar el bloque haciéndolo disponible nuevamente.
 6. IF la reserva que se cancela ya tiene el pago confirmado, THE Sistema SHALL advertir que la aplicación no devuelve dinero y que la devolución se coordina con el cliente.
 7. IF la reserva ya fue cancelada o ya no se puede cancelar, THE Sistema SHALL informarlo y no modificarla.
-8. THE Sistema SHALL permitir al cliente cancelar sus propias reservas (Requisito 8), con las mismas reglas de motivo y liberación; el motivo lo ve el cliente en "Mis reservas".
+8. THE Sistema SHALL permitir al cliente solicitar la cancelación de sus reservas por WhatsApp (Requisito 8); la cancelación la registra el administrador con las reglas de motivo y liberación de este requisito, y el motivo lo ve el cliente en "Mis reservas".
 9. THE Sistema SHALL mantener en Pagos como "Reserva cancelada", sin acciones, la reserva cancelada con pago confirmado.
 
 ---
@@ -299,8 +299,8 @@ Funciones en `src/lib/whatsappUtils.ts`: `createConfirmedReservationsMessage`, `
 
 1. THE Sistema SHALL listar en "Gestión de Pagos" las reservas que el administrador ya confirmó (no las pendientes de confirmación), con cliente, cancha, fecha, rango de hora (por ejemplo "10:00 – 11:00"), monto, estado, método y comprobantes.
 2. THE Sistema SHALL excluir de Pagos los horarios bloqueados, porque no generan pago; las reservas con pago rechazado SHALL seguir apareciendo aunque guarden su motivo en `block_reason`.
-3. THE Sistema SHALL listar por defecto las reservas desde 30 días atrás hasta 60 días adelante, e incluir siempre los comprobantes pendientes de revisión sin importar su fecha, de modo que el número de "Comprobantes por revisar" coincida con el indicador del menú.
-4. THE Sistema SHALL permitir filtrar por texto (cliente, teléfono o ID), estado de pago, método y rango de fechas.
+3. THE Sistema SHALL listar por defecto las reservas desde 30 días atrás hasta 60 días adelante, y contar siempre los comprobantes pendientes de revisión sin importar su fecha, de modo que el número de "Comprobantes por revisar" coincida con el indicador del menú. La tabla SHALL listar solo las reservas dentro del rango de fechas; si hay comprobantes por revisar fuera de él, SHALL avisarlo y ofrecer ampliar el rango.
+4. THE Sistema SHALL permitir filtrar por texto (cliente, teléfono o ID), estado de pago y rango de fechas (cada fecha puede quedar vacía, sin límite), y restablecer todos los filtros a sus valores por defecto con un botón. Los filtros SHALL seguir visibles mientras se recargan los resultados.
 5. THE Sistema SHALL permitir las transiciones: pendiente → "marcar recibido" → comprobante recibido → confirmar (pagado) o rechazar el comprobante con motivo; y rechazar con motivo una reserva sin pago.
 6. WHEN el administrador rechaza un comprobante, THE Sistema SHALL permitir al cliente subir otro (Requisito 7).
 7. WHEN el estado de pago cambia, THE Sistema SHALL registrar cada cambio en audit log con usuario, timestamp, estado anterior, estado nuevo y motivo si aplica.

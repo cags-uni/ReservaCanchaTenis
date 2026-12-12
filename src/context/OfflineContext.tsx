@@ -6,7 +6,7 @@ import type { ReservationData } from '@/api/reservation';
 // Types
 // ============================================
 
-export type PendingActionType = 'reservation' | 'cancellation' | 'voucher_upload';
+export type PendingActionType = 'reservation' | 'voucher_upload';
 
 export interface PendingAction {
   id: string;
@@ -137,16 +137,6 @@ const actionProcessors: Record<
     };
 
     const result = await createReservation(reservationData);
-    return result.success;
-  },
-
-  cancellation: async (data) => {
-    // Dynamically import the reservation API
-    const { cancelReservation } = await import('@/api/reservation');
-    const reservationId = data.reservationId as string;
-    const reason = data.reason as string | undefined;
-
-    const result = await cancelReservation(reservationId, reason);
     return result.success;
   },
 

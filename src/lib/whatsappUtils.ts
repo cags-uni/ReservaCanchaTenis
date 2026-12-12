@@ -247,6 +247,37 @@ ${details}
 
 ¡Disfruta del tenis!`;
 }
+/** The reservation a client asks the club to cancel (see createCancellationRequestMessage). */
+export interface CancellationRequestInfo {
+  courtName: string;
+  /** DD/MM/AAAA */
+  date: string;
+  /** 24-hour start hour */
+  hour: number;
+  price: number;
+  /** Status the client sees ("Pagada", "Comprobante enviado", ...) */
+  status: string;
+}
+
+/**
+ * Message a client sends to the club asking to cancel one of their reservations.
+ * The administrator decides, and cancels it from the calendar.
+ */
+export function createCancellationRequestMessage(
+  customerName: string,
+  r: CancellationRequestInfo
+): string {
+  return `¡Hola! Soy ${customerName} \u{1F3BE} y quiero solicitar la cancelación de mi reserva en el ${CLUB_NAME}:
+
+\u{1F3DF}\uFE0F Cancha: ${r.courtName}
+\u{1F4C5} Fecha: ${r.date}
+\u{1F550} Hora: ${formatHourRange12(r.hour)}
+\u{1F4B0} Monto: S/ ${r.price.toFixed(2)}
+Estado: ${r.status}
+
+¿Pueden cancelarla? Gracias.`;
+}
+
 // ============================================
 // Helper Functions
 // ============================================

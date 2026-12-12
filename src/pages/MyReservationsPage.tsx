@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useUserReservations } from '@/hooks';
-import { cancelReservation as cancelReservationApi } from '@/api/reservation';
 import { getComprobantesByReservation, type PaymentComprobante } from '@/api/comprobantes';
 import useAuth from '@/context/AuthContext';
 import ComprobanteGallery from '@/components/common/ComprobanteGallery';
@@ -10,7 +9,12 @@ import PaymentInstructions from '@/components/reservation/PaymentInstructions';
 import { usePaymentInfo } from '@/hooks/usePaymentInfo';
 import { canUploadComprobante, needsComprobante } from '@/lib/payments';
 import { Alert, Modal, Skeleton } from '@/components';
-import { isSlotInPast } from '@/lib/dateUtils';
+import { formatDateToDD_MM_AAAA, isSlotInPast } from '@/lib/dateUtils';
+import {
+  createCancellationRequestMessage,
+  generateWhatsAppLink,
+  isValidWhatsAppNumber,
+} from '@/lib/whatsappUtils';
 import { describeSlot, money, turnos } from '@/lib/bookingFormat';
 import type { Reservation } from '@/types';
 import { ReservationStatus, PaymentStatus } from '@/types';
@@ -34,8 +38,11 @@ const byDateDesc = (a: Reservation, b: Reservation) => byDateAsc(b, a);
 
 const isCancelled = (r: Reservation) => r.status === ReservationStatus.REJECTED;
 
-/** A reservation can be cancelled while it has not started and is not cancelled yet. */
-const canCancel = (r: Reservation) => !isCancelled(r) && !isSlotInPast(r.date, r.start_hour);
+/**
+ * The client can ask for the cancellation of a reservation that has not started and is not
+ * cancelled yet, paid or not. The administrator decides and cancels it from the calendar.
+ */
+const canRequestCancellation = (r: Reservation) => !isCancelled(r) && !isSlotInPast(r.date, r.start_hour);
 
 interface StatusBadge {
   label: string;
@@ -127,10 +134,11 @@ const DateIcon: React.FC<{ day: string; dayNumber: number; large?: boolean }> = 
 interface ReservationRowProps {
   reservation: Reservation;
   onViewDetails: (reservation: Reservation) => void;
-  onCancel: (reservation: Reservation) => void;
+  /** WhatsApp of the club; null when it is not known (yet) */
+  clubWhatsapp: string | null;
 }
 
-const ReservationRow: React.FC<ReservationRowProps> = ({ reservation, onViewDetails, onCancel }) => {
+const ReservationRow: React.FC<ReservationRowProps> = ({ reservation, onViewDetails, clubWhatsapp }) => {
   const slot = describeSlot(reservation.date, reservation.start_hour, reservation.court_id);
   const badge = getStatusBadge(reservation);
   const cancelled = isCancelled(reservation);
@@ -173,16 +181,28 @@ const ReservationRow: React.FC<ReservationRowProps> = ({ reservation, onViewDeta
         </small>
       </div>
 
-      {canCancel(reservation) ? (
-        <button
-          type="button"
-          onClick={() => onCancel(reservation)}
-          aria-label={`Cancelar reserva ${label}`}
-          title="Cancelar reserva"
-          className="grid h-[29px] w-[29px] place-items-center rounded-[9px] text-[19px] text-[#a6b0a8] hover:bg-[#fbefeb] hover:text-[#bb6652] sm:h-8 sm:w-8"
+      {canRequestCancellation(reservation) && clubWhatsapp ? (
+        <a
+          href={generateWhatsAppLink(
+            clubWhatsapp,
+            createCancellationRequestMessage(reservation.customer_name, {
+              courtName: slot.court,
+              date: formatDateToDD_MM_AAAA(reservation.date),
+              hour: reservation.start_hour,
+              price: reservation.price,
+              status: badge.label,
+            })
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Solicitar por WhatsApp la cancelaci\u00f3n de ${label}`}
+          title={'Solicitar cancelaci\u00f3n por WhatsApp'}
+          className="grid h-[29px] w-[29px] place-items-center rounded-[9px] text-[#2f9e5b] hover:bg-[#e4f3e6] sm:h-8 sm:w-8"
         >
-          {'\u00d7'}
-        </button>
+          <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="currentColor" aria-hidden="true">
+            <path d="M12.04 2a9.9 9.9 0 0 0-8.43 15.1L2 22l5.04-1.58A9.9 9.9 0 1 0 12.04 2Zm0 1.8a8.1 8.1 0 1 1-4.2 15.02l-.3-.18-2.99.94.97-2.9-.2-.31A8.1 8.1 0 0 1 12.04 3.8Zm-3.2 4.2c-.17 0-.45.06-.69.32-.23.26-.9.88-.9 2.15s.92 2.5 1.05 2.67c.13.17 1.78 2.83 4.4 3.85 2.17.85 2.62.68 3.09.64.47-.04 1.52-.62 1.73-1.22.22-.6.22-1.11.15-1.22-.06-.1-.23-.17-.49-.3-.26-.13-1.52-.75-1.76-.84-.23-.09-.4-.13-.58.13-.17.26-.66.84-.8 1.01-.15.17-.3.2-.56.07-.26-.13-1.1-.4-2.09-1.29-.77-.69-1.3-1.54-1.45-1.8-.15-.26-.02-.4.11-.53.12-.12.26-.3.39-.45.13-.15.17-.26.26-.43.09-.17.04-.32-.02-.45-.07-.13-.58-1.4-.8-1.92-.2-.5-.42-.43-.58-.44h-.5Z" />
+          </svg>
+        </a>
       ) : (
         <span aria-hidden="true" />
       )}
@@ -311,69 +331,6 @@ const ReservationDetailModal: React.FC<DetailModalProps> = ({
 };
 
 // ============================================
-// Cancel confirmation modal
-// ============================================
-
-interface CancelModalProps {
-  reservation: Reservation | null;
-  onClose: () => void;
-  onConfirm: () => void;
-  isCancelling: boolean;
-}
-
-const CancelConfirmationModal: React.FC<CancelModalProps> = ({
-  reservation,
-  onClose,
-  onConfirm,
-  isCancelling,
-}) => {
-  if (!reservation) return null;
-
-  const slot = describeSlot(reservation.date, reservation.start_hour, reservation.court_id);
-
-  return (
-    <Modal
-      isOpen
-      onClose={isCancelling ? () => {} : onClose}
-      title="Cancelar reserva"
-      size="sm"
-      footer={
-        <div className="flex w-full gap-3">
-          <button type="button" onClick={onClose} disabled={isCancelling} className={`${BTN_SECONDARY} flex-1`}>
-            No, mantener
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isCancelling}
-            className={`${BTN_BASE} flex-1 border-[#bb6652] bg-[#bb6652] text-white hover:bg-[#a8503e]`}
-          >
-            {isCancelling ? 'Cancelando...' : 'S\u00ed, cancelar'}
-          </button>
-        </div>
-      }
-    >
-      <div className="text-center font-dm">
-        <div className="mx-auto mb-4 flex justify-center">
-          <DateIcon day={slot.day} dayNumber={slot.dayNumber} large />
-        </div>
-        <p className="mb-2 text-sm text-sp-ink">
-          {'\u00bfSeguro que quieres cancelar esta reserva?'}
-        </p>
-        <p className="text-xs text-sp-muted">
-          {slot.court}
-          <span className="mx-[5px] text-[#b7c0b9]">{'\u00b7'}</span>
-          {slot.month} {slot.dayNumber}
-          <span className="mx-[5px] text-[#b7c0b9]">{'\u00b7'}</span>
-          {slot.time}
-        </p>
-        <p className="mt-3 text-[11px] text-[#8a968e]">El horario quedará libre para otras personas.</p>
-      </div>
-    </Modal>
-  );
-};
-
-// ============================================
 // Loading skeleton
 // ============================================
 
@@ -412,10 +369,6 @@ const MyReservationsPage: React.FC = () => {
 
   const [filter, setFilter] = useState<ReservationFilter>('upcoming');
   const [selectedReservation, setSelectedReservation] = useState<Reservation | null>(null);
-  const [reservationToCancel, setReservationToCancel] = useState<Reservation | null>(null);
-  const [isCancelling, setIsCancelling] = useState(false);
-  const [cancelSuccess, setCancelSuccess] = useState(false);
-  const [cancelError, setCancelError] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadInitialIds, setUploadInitialIds] = useState<string[]>([]);
   const [uploadSuccess, setUploadSuccess] = useState(false);
@@ -426,32 +379,6 @@ const MyReservationsPage: React.FC = () => {
     setUploadInitialIds(initialIds);
     setUploadOpen(true);
   };
-
-  // Cancel (runs through the API: clients cannot UPDATE reservations directly)
-  const handleCancelReservation = useCallback(async () => {
-    if (!reservationToCancel) return;
-
-    setIsCancelling(true);
-    setCancelError(null);
-    setCancelSuccess(false);
-    try {
-      const result = await cancelReservationApi(reservationToCancel.id);
-
-      if (!result.success) {
-        setCancelError(result.message || 'No se pudo cancelar la reserva. Intenta de nuevo.');
-        return;
-      }
-
-      setCancelSuccess(true);
-      await refresh();
-    } catch (err) {
-      console.error('Error canceling reservation:', err);
-      setCancelError('No se pudo cancelar la reserva. Intenta de nuevo.');
-    } finally {
-      setIsCancelling(false);
-      setReservationToCancel(null);
-    }
-  }, [reservationToCancel, refresh]);
 
   // Buckets. Cancelled reservations only live in their own tab.
   const buckets = useMemo(() => {
@@ -477,12 +404,16 @@ const MyReservationsPage: React.FC = () => {
   );
   const unpaidCount = unpaid.length;
   const unpaidTotal = useMemo(() => unpaid.reduce((sum, r) => sum + r.price, 0), [unpaid]);
-  // Where to pay: asked only while something is left to pay
+  // Accounts to pay to, and the WhatsApp of the club to ask for a cancellation: asked only while
+  // there is something to pay or to cancel
+  const hasUpcoming = buckets.upcoming.length > 0;
   const {
     info: paymentInfo,
     loading: paymentLoading,
     error: paymentFailed,
-  } = usePaymentInfo(Boolean(user) && unpaidCount > 0);
+  } = usePaymentInfo(Boolean(user) && (unpaidCount > 0 || hasUpcoming));
+  const clubWhatsapp =
+    paymentInfo && isValidWhatsAppNumber(paymentInfo.whatsappNumber) ? paymentInfo.whatsappNumber : null;
 
   const visible = buckets[filter];
   const total = useMemo(() => visible.reduce((sum, r) => sum + r.price, 0), [visible]);
@@ -509,7 +440,7 @@ const MyReservationsPage: React.FC = () => {
                     Mis reservas
                   </h1>
                   <p className="max-w-[260px] text-xs leading-normal text-sp-muted sm:max-w-none sm:text-sm">
-                    Revisa tus horarios, consulta su estado o canc&eacute;lalos.
+                    Revisa tus horarios y consulta su estado.
                   </p>
                 </div>
                 <span className="mt-[3px] whitespace-nowrap rounded-full bg-[#eaf2e9] px-[9px] py-[7px] text-[10px] font-bold text-[#426a50] sm:px-3 sm:py-2 sm:text-[11px]">
@@ -520,30 +451,6 @@ const MyReservationsPage: React.FC = () => {
               {error && (
                 <Alert type="error" title="No pudimos cargar tus reservas" className="mb-4">
                   {error}
-                </Alert>
-              )}
-
-              {cancelError && (
-                <Alert
-                  type="error"
-                  title="No se pudo cancelar"
-                  onDismiss={() => setCancelError(null)}
-                  dismissible
-                  className="mb-4"
-                >
-                  {cancelError}
-                </Alert>
-              )}
-
-              {cancelSuccess && (
-                <Alert
-                  type="success"
-                  title="Reserva cancelada"
-                  onDismiss={() => setCancelSuccess(false)}
-                  dismissible
-                  className="mb-4"
-                >
-                  Tu reserva fue cancelada y el horario qued&oacute; libre.
                 </Alert>
               )}
 
@@ -643,7 +550,7 @@ const MyReservationsPage: React.FC = () => {
                       key={reservation.id}
                       reservation={reservation}
                       onViewDetails={setSelectedReservation}
-                      onCancel={setReservationToCancel}
+                      clubWhatsapp={clubWhatsapp}
                     />
                   ))
                 )}
@@ -664,6 +571,12 @@ const MyReservationsPage: React.FC = () => {
                 </div>
               </section>
 
+              {filter === 'upcoming' && clubWhatsapp && visible.length > 0 && (
+                <p className="mt-3 text-center text-[11px] text-[#8a968e] sm:text-xs">
+                  Para cancelar una reserva, toca el &iacute;cono de WhatsApp: le avisar&aacute;s al club y
+                  el administrador la cancelar&aacute;.
+                </p>
+              )}
               <div className="mt-5 flex justify-between gap-[9px] sm:gap-3">
                 <button type="button" onClick={() => void refresh()} className={`${BTN_SECONDARY} min-w-[115px]`}>
                   Actualizar
@@ -701,13 +614,6 @@ const MyReservationsPage: React.FC = () => {
           }}
         />
       )}
-
-      <CancelConfirmationModal
-        reservation={reservationToCancel}
-        onClose={() => setReservationToCancel(null)}
-        onConfirm={handleCancelReservation}
-        isCancelling={isCancelling}
-      />
     </div>
   );
 };

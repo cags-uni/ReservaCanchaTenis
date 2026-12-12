@@ -6,7 +6,6 @@ import MyReservationsPage from '../MyReservationsPage';
 import type { Reservation, ReservationStatus, PaymentStatus } from '@/types';
 
 const mocks = vi.hoisted(() => ({
-  cancelReservation: vi.fn(),
   getComprobantes: vi.fn(),
   getComprobanteUrl: vi.fn(),
   uploadComprobante: vi.fn(),
@@ -20,7 +19,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), auth: { getSession: vi.fn() } } }));
-vi.mock('@/api/reservation', () => ({ cancelReservation: mocks.cancelReservation }));
 vi.mock('@/api/comprobantes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/comprobantes')>()),
   getComprobantesByReservation: mocks.getComprobantes,
@@ -115,7 +113,6 @@ describe('MyReservationsPage', () => {
     mocks.hook.loading = false;
     mocks.hook.error = null;
     mocks.refresh.mockResolvedValue(undefined);
-    mocks.cancelReservation.mockResolvedValue({ success: true, message: 'ok' });
     mocks.getComprobantes.mockResolvedValue({});
     mocks.getComprobanteUrl.mockResolvedValue('https://signed.example/c.jpg');
     mocks.uploadComprobante.mockResolvedValue({ success: true });
@@ -219,106 +216,93 @@ describe('MyReservationsPage', () => {
       expect(rows()[0]).toHaveTextContent('JUN 15');
       expect(rows()[0]).toHaveTextContent('10:00 \u2013 11:00');
       expect(rows()[1]).toHaveTextContent('JUN 10');
-      expect(screen.queryByRole('button', { name: /Cancelar reserva/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /cancelaci\u00f3n/ })).not.toBeInTheDocument();
     });
   });
 
-  describe('Cancel permission', () => {
-    it('offers cancelling for every turn that has not started', () => {
-      renderPage();
-      expect(screen.getAllByRole('button', { name: /Cancelar reserva/ })).toHaveLength(3);
-    });
-
-    it('allows cancelling a turn later today (it used to be impossible)', () => {
-      renderPage();
-      expect(
-        screen.getByRole('button', { name: 'Cancelar reserva Cancha 2, JUN 15, 18:00 \u2013 19:00' })
-      ).toBeInTheDocument();
-    });
-
-    it('does not allow cancelling a turn that already started today', () => {
-      mocks.hook.reservations = [C];
-      renderPage();
-      fireEvent.click(tab(/Pasadas/));
-      expect(screen.queryByRole('button', { name: /Cancelar reserva/ })).not.toBeInTheDocument();
-    });
-  });
-
-  describe('Cancelling', () => {
-    const askToCancelA = async () => {
-      const user = userEvent.setup({ advanceTimers: () => {} });
-      renderPage();
-      await user.click(
-        screen.getByRole('button', { name: 'Cancelar reserva Cancha 1, JUN 17, 08:00 \u2013 09:00' })
-      );
-      return { user, dialog: await screen.findByRole('dialog') };
+  describe('Asking the club to cancel', () => {
+    const INFO = {
+      yapeNumber: '',
+      plinNumber: '',
+      yapeQrUrl: '',
+      bankName: '',
+      bankAccount: '',
+      bankCci: '',
+      whatsappNumber: '51999888777',
     };
+    const ASK = /Solicitar por WhatsApp la cancelaci\u00f3n/;
 
-    it('asks for confirmation showing the reservation', async () => {
-      const { dialog } = await askToCancelA();
-      expect(within(dialog).getByText('Cancelar reserva')).toBeInTheDocument();
-      expect(within(dialog).getByText(/Cancha 1/)).toHaveTextContent('JUN 17');
-      expect(mocks.cancelReservation).not.toHaveBeenCalled();
+    beforeEach(() => {
+      mocks.paymentInfo.mockReturnValue({ info: INFO, loading: false, error: false });
     });
 
-    it('keeps the reservation when the user changes their mind', async () => {
-      const { user, dialog } = await askToCancelA();
-      await user.click(within(dialog).getByRole('button', { name: 'No, mantener' }));
+    const linkOf = (name: string) => screen.getByRole('link', { name }) as HTMLAnchorElement;
+    const messageOf = (link: HTMLAnchorElement) => decodeURIComponent(link.href.split('&text=')[1]);
 
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(mocks.cancelReservation).not.toHaveBeenCalled();
+    it('replaces the cross with a WhatsApp link for every turn that has not started', () => {
+      renderPage();
+      expect(screen.getAllByRole('link', { name: ASK })).toHaveLength(3);
+      expect(screen.queryByRole('button', { name: /Cancelar reserva/ })).not.toBeInTheDocument();
     });
 
-    it('cancels through the API, refreshes the list and confirms', async () => {
-      const { user, dialog } = await askToCancelA();
-      await user.click(within(dialog).getByRole('button', { name: 'S\u00ed, cancelar' }));
-
-      await waitFor(() => expect(mocks.cancelReservation).toHaveBeenCalledWith('a'));
-      expect(await screen.findByText('Reserva cancelada')).toBeInTheDocument();
-      expect(mocks.refresh).toHaveBeenCalled();
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    it('also offers it for a turn later today and for paid reservations', () => {
+      renderPage();
+      const paid = linkOf('Solicitar por WhatsApp la cancelaci\u00f3n de Cancha 2, JUN 15, 18:00 \u2013 19:00');
+      expect(messageOf(paid)).toContain('Estado: Pagada');
     });
 
-    it('disables the buttons while cancelling', async () => {
-      let release: (value: unknown) => void = () => {};
-      mocks.cancelReservation.mockReturnValue(new Promise((resolve) => (release = resolve)));
-      const { user, dialog } = await askToCancelA();
-
-      await user.click(within(dialog).getByRole('button', { name: 'S\u00ed, cancelar' }));
-
-      const busy = await within(dialog).findByRole('button', { name: 'Cancelando...' });
-      expect(busy).toBeDisabled();
-      expect(within(dialog).getByRole('button', { name: 'No, mantener' })).toBeDisabled();
-
-      release({ success: true });
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    it('does not offer it for a turn that already started, or for past and cancelled ones', () => {
+      mocks.hook.reservations = [C, D, E];
+      renderPage();
+      expect(screen.queryByRole('link', { name: ASK })).not.toBeInTheDocument();
+      fireEvent.click(tab(/Pasadas/));
+      expect(screen.queryByRole('link', { name: ASK })).not.toBeInTheDocument();
+      fireEvent.click(tab(/Canceladas/));
+      expect(screen.queryByRole('link', { name: ASK })).not.toBeInTheDocument();
     });
 
-    it('shows the reason when the API refuses to cancel', async () => {
-      mocks.cancelReservation.mockResolvedValue({
-        success: false,
-        message: 'No se puede cancelar una reserva que ya comenz\u00f3.',
-      });
-      const { user, dialog } = await askToCancelA();
-      await user.click(within(dialog).getByRole('button', { name: 'S\u00ed, cancelar' }));
+    it('opens a chat with the club carrying the details of the reservation', () => {
+      renderPage();
+      const link = linkOf('Solicitar por WhatsApp la cancelaci\u00f3n de Cancha 1, JUN 17, 08:00 \u2013 09:00');
 
-      expect(await screen.findByText('No se pudo cancelar')).toBeInTheDocument();
-      expect(screen.getByText('No se puede cancelar una reserva que ya comenz\u00f3.')).toBeInTheDocument();
-      expect(mocks.refresh).not.toHaveBeenCalled();
-      expect(screen.queryByText('Reserva cancelada')).not.toBeInTheDocument();
+      expect(link.href.startsWith('https://web.whatsapp.com/send?phone=51999888777&text=')).toBe(true);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link.getAttribute('rel')).toContain('noopener');
+
+      const message = messageOf(link);
+      expect(message).toContain('Soy Juan P\u00e9rez');
+      expect(message).toContain('solicitar la cancelaci\u00f3n');
+      expect(message).toContain('Cancha: Cancha 1');
+      expect(message).toContain('Fecha: 17/06/2026');
+      expect(message).toContain('Hora: 8:00 - 9:00 AM');
+      expect(message).toContain('Monto: S/ 40.00');
+      expect(message).toContain('Estado: Pendiente de confirmaci\u00f3n');
     });
 
-    it('shows a generic error when the request throws', async () => {
-      mocks.cancelReservation.mockRejectedValue(new Error('boom'));
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const { user, dialog } = await askToCancelA();
-      await user.click(within(dialog).getByRole('button', { name: 'S\u00ed, cancelar' }));
+    it('explains how to cancel', () => {
+      renderPage();
+      expect(screen.getByText(/Para cancelar una reserva, toca el .cono de WhatsApp/)).toBeInTheDocument();
+    });
 
-      expect(await screen.findByText('No se pudo cancelar la reserva. Intenta de nuevo.')).toBeInTheDocument();
-      consoleError.mockRestore();
+    it('offers nothing while the WhatsApp of the club is unknown', () => {
+      mocks.paymentInfo.mockReturnValue({ info: null, loading: false, error: false });
+      renderPage();
+      expect(screen.queryByRole('link', { name: ASK })).not.toBeInTheDocument();
+      expect(screen.queryByText(/toca el .cono de WhatsApp/)).not.toBeInTheDocument();
+    });
+
+    it('does not use an invalid number of the club', () => {
+      mocks.paymentInfo.mockReturnValue({ info: { ...INFO, whatsappNumber: '123' }, loading: false, error: false });
+      renderPage();
+      expect(screen.queryByRole('link', { name: ASK })).not.toBeInTheDocument();
+    });
+
+    it('asks for the number of the club while there are upcoming reservations', () => {
+      mocks.hook.reservations = [A];
+      renderPage();
+      expect(mocks.paymentInfo).toHaveBeenCalledWith(true);
     });
   });
-
   describe('Detail', () => {
     const openDetail = async (name: RegExp) => {
       const user = userEvent.setup({ advanceTimers: () => {} });
@@ -451,8 +435,8 @@ describe('MyReservationsPage', () => {
         expect(section).toHaveTextContent('(3 reservas)');
       });
 
-      it('asks for the accounts only while there is something to pay', () => {
-        mocks.hook.reservations = [A, B, D, E, F]; // nothing confirmed and unpaid
+      it('asks for the accounts only while there is something to pay or to cancel', () => {
+        mocks.hook.reservations = [D, E]; // nothing to pay and nothing upcoming
         renderPage();
         expect(mocks.paymentInfo).toHaveBeenCalledWith(false);
         expect(screen.queryByRole('region', { name: 'C\u00f3mo pagar' })).not.toBeInTheDocument();

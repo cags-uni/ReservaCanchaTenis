@@ -294,60 +294,6 @@ export async function checkSlotAvailability(
   }
 }
 
-/** Errors raised by cancel_own_reservation(), in Spanish for the user */
-const CANCEL_ERROR_MESSAGES: Record<string, string> = {
-  not_authenticated: 'Inicia sesi\u00f3n para cancelar tu reserva.',
-  reservation_not_found: 'No encontramos esa reserva entre las tuyas.',
-  already_cancelled: 'Esta reserva ya estaba cancelada.',
-  reservation_started: 'No se puede cancelar una reserva que ya comenz\u00f3.',
-};
-
-/**
- * Cancel one of the signed-in user's own reservations.
- *
- * Runs through the cancel_own_reservation() database function: clients cannot
- * UPDATE reservations directly (RLS only lets them touch pending ones and not
- * change their status), and the function also writes the audit entry.
- */
-export async function cancelReservation(
-  reservationId: string,
-  reason?: string
-): Promise<{ success: boolean; message?: string; error?: string }> {
-  try {
-    const { error } = await supabase.rpc('cancel_own_reservation', {
-      p_reservation_id: reservationId,
-      p_reason: reason?.trim() || null,
-    });
-
-    if (error) {
-      const known = CANCEL_ERROR_MESSAGES[error.message];
-      if (known) {
-        return { success: false, message: known, error: error.message };
-      }
-
-      const handledError = handleDatabaseError(error);
-      console.error('[Reservation] Cancel error:', handledError.logMessage);
-      return {
-        success: false,
-        message: handledError.userMessage,
-        error: error.message,
-      };
-    }
-
-    return {
-      success: true,
-      message: 'Reserva cancelada exitosamente',
-    };
-  } catch (error) {
-    const handledError = handleDatabaseError(error);
-    console.error('[Reservation] Cancel error:', handledError.logMessage);
-    return {
-      success: false,
-      message: handledError.userMessage,
-      error: error instanceof Error ? error.message : 'Error desconocido',
-    };
-  }
-}
 // ============================================
 // Admin Operations with Audit Logging
 // ============================================

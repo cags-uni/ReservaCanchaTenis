@@ -12,6 +12,7 @@ import {
   createConfirmedReservationsMessage,
   createPaymentThanksMessage,
   createPaymentFollowUpMessage,
+  createCancellationRequestMessage,
   FOLLOW_UP_TEMPLATES,
   isValidWhatsAppNumber,
   WHATSAPP_API_BASE,
@@ -173,6 +174,30 @@ describe('whatsappUtils', () => {
       );
     });
   });
+  describe('createCancellationRequestMessage', () => {
+    const request = {
+      courtName: 'Cancha 1',
+      date: '17/06/2026',
+      hour: 10,
+      price: 50,
+      status: 'Pagada',
+    };
+
+    it('asks the club to cancel and carries every detail of the reservation', () => {
+      expect(createCancellationRequestMessage('Juan P\u00e9rez', request)).toBe(
+        `\u00a1Hola! Soy Juan P\u00e9rez \u{1F3BE} y quiero solicitar la cancelaci\u00f3n de mi reserva en el ${CLUB_NAME}:
+
+\u{1F3DF}\uFE0F Cancha: Cancha 1
+\u{1F4C5} Fecha: 17/06/2026
+\u{1F550} Hora: 10:00 - 11:00 AM
+\u{1F4B0} Monto: S/ 50.00
+Estado: Pagada
+
+\u00bfPueden cancelarla? Gracias.`
+      );
+    });
+  });
+
   describe('generateDirectWhatsAppLink', () => {
     it('generates direct link without message', () => {
       expect(generateDirectWhatsAppLink('999888777')).toBe('https://wa.me/51999888777');
